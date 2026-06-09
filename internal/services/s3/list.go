@@ -10,10 +10,15 @@ import (
 	"tasnim.dev/aws-tui/internal/ui"
 )
 
-// bucketsMsg carries the result of fetching buckets.
+// bucketsMsg carries the result of fetching buckets (without regions).
 type bucketsMsg struct {
 	buckets []awss3.S3Bucket
 	err     error
+}
+
+// bucketsResolvedMsg carries buckets with their regions filled in.
+type bucketsResolvedMsg struct {
+	buckets []awss3.S3Bucket
 }
 
 // ListView displays S3 buckets in a table.
@@ -61,6 +66,19 @@ func (lv *ListView) fetchBuckets() tea.Cmd {
 	}
 }
 
+// resolveRegions resolves the regions for the given buckets in the background.
+// On error it silently keeps the region-less list rather than failing the view.
+func (lv *ListView) resolveRegions(buckets []awss3.S3Bucket) tea.Cmd {
+	client := lv.client
+	return func() tea.Msg {
+		resolved, err := client.ResolveBucketRegions(context.TODO(), buckets)
+		if err != nil {
+			return nil
+		}
+		return bucketsResolvedMsg{buckets: resolved}
+	}
+}
+
 func (lv *ListView) Init() tea.Cmd {
 	return lv.fetchBuckets()
 }
@@ -73,6 +91,12 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			lv.err = msg.err
 			return lv, nil
 		}
+		// Paint immediately, then resolve regions in the background.
+		lv.buckets = msg.buckets
+		lv.table.SetItems(msg.buckets)
+		return lv, lv.resolveRegions(msg.buckets)
+
+	case bucketsResolvedMsg:
 		lv.buckets = msg.buckets
 		lv.table.SetItems(msg.buckets)
 		return lv, nil

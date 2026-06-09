@@ -26,6 +26,10 @@ func NewClient(api S3API) *Client {
 	return &Client{api: api}
 }
 
+// ListBuckets returns all buckets without resolving their regions. Region
+// resolution is a per-bucket API call, so doing it here would block the first
+// paint behind N round trips on large accounts; callers resolve regions
+// separately via ResolveBucketRegions.
 func (c *Client) ListBuckets(ctx context.Context) ([]S3Bucket, error) {
 	out, err := c.api.ListBuckets(ctx, &awss3.ListBucketsInput{})
 	if err != nil {
@@ -33,13 +37,6 @@ func (c *Client) ListBuckets(ctx context.Context) ([]S3Bucket, error) {
 	}
 
 	buckets := make([]S3Bucket, len(out.Buckets))
-
-	// Resolve regions concurrently, bounded to 10 goroutines
-	sem := make(chan struct{}, 10)
-	var wg sync.WaitGroup
-	var mu sync.Mutex
-	var firstErr error
-
 	for i, b := range out.Buckets {
 		var createdAt time.Time
 		if b.CreationDate != nil {
@@ -49,7 +46,23 @@ func (c *Client) ListBuckets(ctx context.Context) ([]S3Bucket, error) {
 			Name:      aws.ToString(b.Name),
 			CreatedAt: createdAt,
 		}
+	}
+	return buckets, nil
+}
 
+// ResolveBucketRegions fills in each bucket's Region via GetBucketLocation,
+// bounded to 10 concurrent lookups. It returns a new slice and does not mutate
+// the input. An empty location constraint maps to us-east-1.
+func (c *Client) ResolveBucketRegions(ctx context.Context, buckets []S3Bucket) ([]S3Bucket, error) {
+	resolved := make([]S3Bucket, len(buckets))
+	copy(resolved, buckets)
+
+	sem := make(chan struct{}, 10)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+
+	for i := range resolved {
 		wg.Add(1)
 		go func(idx int, name string) {
 			defer wg.Done()
@@ -78,9 +91,9 @@ func (c *Client) ListBuckets(ctx context.Context) ([]S3Bucket, error) {
 			}
 
 			mu.Lock()
-			buckets[idx].Region = region
+			resolved[idx].Region = region
 			mu.Unlock()
-		}(i, aws.ToString(b.Name))
+		}(i, resolved[i].Name)
 	}
 
 	wg.Wait()
@@ -89,7 +102,7 @@ func (c *Client) ListBuckets(ctx context.Context) ([]S3Bucket, error) {
 		return nil, firstErr
 	}
 
-	return buckets, nil
+	return resolved, nil
 }
 
 func (c *Client) ListObjects(ctx context.Context, bucket, prefix, continuationToken, region string) (ListObjectsResult, error) {

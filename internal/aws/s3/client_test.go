@@ -18,6 +18,8 @@ type mockS3API struct {
 	getBucketLocationFunc func(ctx context.Context, params *awss3.GetBucketLocationInput, optFns ...func(*awss3.Options)) (*awss3.GetBucketLocationOutput, error)
 	listObjectsV2Func    func(ctx context.Context, params *awss3.ListObjectsV2Input, optFns ...func(*awss3.Options)) (*awss3.ListObjectsV2Output, error)
 	getObjectFunc         func(ctx context.Context, params *awss3.GetObjectInput, optFns ...func(*awss3.Options)) (*awss3.GetObjectOutput, error)
+
+	getBucketLocationCalls int
 }
 
 func (m *mockS3API) ListBuckets(ctx context.Context, params *awss3.ListBucketsInput, optFns ...func(*awss3.Options)) (*awss3.ListBucketsOutput, error) {
@@ -25,6 +27,7 @@ func (m *mockS3API) ListBuckets(ctx context.Context, params *awss3.ListBucketsIn
 }
 
 func (m *mockS3API) GetBucketLocation(ctx context.Context, params *awss3.GetBucketLocationInput, optFns ...func(*awss3.Options)) (*awss3.GetBucketLocationOutput, error) {
+	m.getBucketLocationCalls++
 	return m.getBucketLocationFunc(ctx, params, optFns...)
 }
 
@@ -39,23 +42,9 @@ func (m *mockS3API) GetObject(ctx context.Context, params *awss3.GetObjectInput,
 func TestListBuckets(t *testing.T) {
 	created1 := time.Date(2025, 1, 10, 0, 0, 0, 0, time.UTC)
 	created2 := time.Date(2025, 6, 20, 0, 0, 0, 0, time.UTC)
-	created3 := time.Date(2025, 3, 1, 0, 0, 0, 0, time.UTC)
 
-	tests := []struct {
-		name              string
-		listBucketsFunc   func(ctx context.Context, params *awss3.ListBucketsInput, optFns ...func(*awss3.Options)) (*awss3.ListBucketsOutput, error)
-		getBucketLocFunc  func(ctx context.Context, params *awss3.GetBucketLocationInput, optFns ...func(*awss3.Options)) (*awss3.GetBucketLocationOutput, error)
-		wantErr           bool
-		wantErrContains   []string
-		wantBucketCount   int
-		wantFirstName     string
-		wantFirstRegion   string
-		wantFirstCreated  time.Time
-		wantSecondName    string
-		wantSecondRegion  string
-	}{
-		{
-			name: "success with region",
+	t.Run("returns buckets immediately without resolving regions", func(t *testing.T) {
+		mock := &mockS3API{
 			listBucketsFunc: func(ctx context.Context, params *awss3.ListBucketsInput, optFns ...func(*awss3.Options)) (*awss3.ListBucketsOutput, error) {
 				return &awss3.ListBucketsOutput{
 					Buckets: []s3types.Bucket{
@@ -64,116 +53,82 @@ func TestListBuckets(t *testing.T) {
 					},
 				}, nil
 			},
-			getBucketLocFunc: func(ctx context.Context, params *awss3.GetBucketLocationInput, optFns ...func(*awss3.Options)) (*awss3.GetBucketLocationOutput, error) {
-				switch awssdk.ToString(params.Bucket) {
-				case "bucket-a":
-					return &awss3.GetBucketLocationOutput{
-						LocationConstraint: s3types.BucketLocationConstraintEuWest1,
-					}, nil
-				default:
-					return &awss3.GetBucketLocationOutput{
-						LocationConstraint: "",
-					}, nil
-				}
-			},
-			wantBucketCount:  2,
-			wantFirstName:    "bucket-a",
-			wantFirstRegion:  "eu-west-1",
-			wantFirstCreated: created1,
-			wantSecondName:   "bucket-b",
-			wantSecondRegion: "us-east-1",
-		},
-		{
-			name: "empty location defaults to us-east-1",
-			listBucketsFunc: func(ctx context.Context, params *awss3.ListBucketsInput, optFns ...func(*awss3.Options)) (*awss3.ListBucketsOutput, error) {
-				return &awss3.ListBucketsOutput{
-					Buckets: []s3types.Bucket{
-						{Name: awssdk.String("us-bucket"), CreationDate: &created3},
-					},
-				}, nil
-			},
-			getBucketLocFunc: func(ctx context.Context, params *awss3.GetBucketLocationInput, optFns ...func(*awss3.Options)) (*awss3.GetBucketLocationOutput, error) {
-				return &awss3.GetBucketLocationOutput{
-					LocationConstraint: "",
-				}, nil
-			},
-			wantBucketCount: 1,
-			wantFirstName:   "us-bucket",
-			wantFirstRegion: "us-east-1",
-		},
-		{
-			name: "API error",
+		}
+		client := NewClient(mock)
+		buckets, err := client.ListBuckets(context.Background())
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if len(buckets) != 2 {
+			t.Fatalf("expected 2 buckets, got %d", len(buckets))
+		}
+		// No per-bucket location lookups on the hot path — that would block the
+		// first paint behind N round trips on large accounts.
+		if mock.getBucketLocationCalls != 0 {
+			t.Errorf("GetBucketLocation calls = %d, want 0", mock.getBucketLocationCalls)
+		}
+		if buckets[0].Region != "" {
+			t.Errorf("Region = %q, want empty (resolved lazily)", buckets[0].Region)
+		}
+		if buckets[0].Name != "bucket-a" || !buckets[0].CreatedAt.Equal(created1) {
+			t.Errorf("unexpected first bucket: %+v", buckets[0])
+		}
+	})
+
+	t.Run("API error is wrapped", func(t *testing.T) {
+		mock := &mockS3API{
 			listBucketsFunc: func(ctx context.Context, params *awss3.ListBucketsInput, optFns ...func(*awss3.Options)) (*awss3.ListBucketsOutput, error) {
 				return nil, fmt.Errorf("access denied")
 			},
-			wantErr:         true,
-			wantErrContains: []string{"ListBuckets"},
-		},
-		{
-			name: "location error",
-			listBucketsFunc: func(ctx context.Context, params *awss3.ListBucketsInput, optFns ...func(*awss3.Options)) (*awss3.ListBucketsOutput, error) {
-				return &awss3.ListBucketsOutput{
-					Buckets: []s3types.Bucket{
-						{Name: awssdk.String("fail-bucket"), CreationDate: &created3},
-					},
-				}, nil
+		}
+		client := NewClient(mock)
+		if _, err := client.ListBuckets(context.Background()); err == nil || !strings.Contains(err.Error(), "ListBuckets") {
+			t.Fatalf("expected wrapped ListBuckets error, got: %v", err)
+		}
+	})
+}
+
+func TestResolveBucketRegions(t *testing.T) {
+	in := []S3Bucket{{Name: "bucket-a"}, {Name: "bucket-b"}}
+
+	t.Run("resolves each bucket's region, empty defaults to us-east-1", func(t *testing.T) {
+		mock := &mockS3API{
+			getBucketLocationFunc: func(ctx context.Context, params *awss3.GetBucketLocationInput, optFns ...func(*awss3.Options)) (*awss3.GetBucketLocationOutput, error) {
+				if awssdk.ToString(params.Bucket) == "bucket-a" {
+					return &awss3.GetBucketLocationOutput{LocationConstraint: s3types.BucketLocationConstraintEuWest1}, nil
+				}
+				return &awss3.GetBucketLocationOutput{LocationConstraint: ""}, nil
 			},
-			getBucketLocFunc: func(ctx context.Context, params *awss3.GetBucketLocationInput, optFns ...func(*awss3.Options)) (*awss3.GetBucketLocationOutput, error) {
+		}
+		client := NewClient(mock)
+		out, err := client.ResolveBucketRegions(context.Background(), in)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		byName := map[string]string{}
+		for _, b := range out {
+			byName[b.Name] = b.Region
+		}
+		if byName["bucket-a"] != "eu-west-1" {
+			t.Errorf("bucket-a region = %q, want eu-west-1", byName["bucket-a"])
+		}
+		if byName["bucket-b"] != "us-east-1" {
+			t.Errorf("bucket-b region = %q, want us-east-1", byName["bucket-b"])
+		}
+	})
+
+	t.Run("location error is wrapped", func(t *testing.T) {
+		mock := &mockS3API{
+			getBucketLocationFunc: func(ctx context.Context, params *awss3.GetBucketLocationInput, optFns ...func(*awss3.Options)) (*awss3.GetBucketLocationOutput, error) {
 				return nil, fmt.Errorf("forbidden")
 			},
-			wantErr:         true,
-			wantErrContains: []string{"GetBucketLocation", "fail-bucket"},
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			mock := &mockS3API{
-				listBucketsFunc:       tt.listBucketsFunc,
-				getBucketLocationFunc: tt.getBucketLocFunc,
-			}
-			client := NewClient(mock)
-			buckets, err := client.ListBuckets(context.Background())
-
-			if tt.wantErr {
-				if err == nil {
-					t.Fatal("expected error, got nil")
-				}
-				for _, substr := range tt.wantErrContains {
-					if !strings.Contains(err.Error(), substr) {
-						t.Errorf("error should contain %q, got: %v", substr, err)
-					}
-				}
-				return
-			}
-
-			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if len(buckets) != tt.wantBucketCount {
-				t.Fatalf("expected %d buckets, got %d", tt.wantBucketCount, len(buckets))
-			}
-			if tt.wantBucketCount > 0 {
-				if buckets[0].Name != tt.wantFirstName {
-					t.Errorf("Name = %s, want %s", buckets[0].Name, tt.wantFirstName)
-				}
-				if buckets[0].Region != tt.wantFirstRegion {
-					t.Errorf("Region = %s, want %s", buckets[0].Region, tt.wantFirstRegion)
-				}
-				if !tt.wantFirstCreated.IsZero() && !buckets[0].CreatedAt.Equal(tt.wantFirstCreated) {
-					t.Errorf("CreatedAt = %v, want %v", buckets[0].CreatedAt, tt.wantFirstCreated)
-				}
-			}
-			if tt.wantBucketCount > 1 {
-				if buckets[1].Name != tt.wantSecondName {
-					t.Errorf("Name = %s, want %s", buckets[1].Name, tt.wantSecondName)
-				}
-				if buckets[1].Region != tt.wantSecondRegion {
-					t.Errorf("Region = %s, want %s", buckets[1].Region, tt.wantSecondRegion)
-				}
-			}
-		})
-	}
+		}
+		client := NewClient(mock)
+		if _, err := client.ResolveBucketRegions(context.Background(), []S3Bucket{{Name: "fail-bucket"}}); err == nil ||
+			!strings.Contains(err.Error(), "GetBucketLocation") || !strings.Contains(err.Error(), "fail-bucket") {
+			t.Fatalf("expected wrapped GetBucketLocation error for fail-bucket, got: %v", err)
+		}
+	})
 }
 
 func TestListObjects_BasicListing(t *testing.T) {

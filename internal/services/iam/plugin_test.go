@@ -17,17 +17,24 @@ type mockClient struct {
 	roles    []awsiam.IAMRole
 	policies []awsiam.IAMPolicy
 	err      error
+
+	usersCalls    int
+	rolesCalls    int
+	policiesCalls int
 }
 
 func (m *mockClient) ListUsers(ctx context.Context) ([]awsiam.IAMUser, error) {
+	m.usersCalls++
 	return m.users, m.err
 }
 
 func (m *mockClient) ListRoles(ctx context.Context) ([]awsiam.IAMRole, error) {
+	m.rolesCalls++
 	return m.roles, m.err
 }
 
 func (m *mockClient) ListPolicies(ctx context.Context) ([]awsiam.IAMPolicy, error) {
+	m.policiesCalls++
 	return m.policies, m.err
 }
 

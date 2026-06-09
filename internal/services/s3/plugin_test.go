@@ -14,14 +14,25 @@ import (
 
 // mockClient implements S3Client for testing.
 type mockClient struct {
-	buckets []awss3.S3Bucket
-	objects awss3.ListObjectsResult
-	content []byte
-	err     error
+	buckets  []awss3.S3Bucket
+	resolved []awss3.S3Bucket
+	objects  awss3.ListObjectsResult
+	content  []byte
+	err      error
+
+	resolveCalls int
 }
 
 func (m *mockClient) ListBuckets(ctx context.Context) ([]awss3.S3Bucket, error) {
 	return m.buckets, m.err
+}
+
+func (m *mockClient) ResolveBucketRegions(ctx context.Context, buckets []awss3.S3Bucket) ([]awss3.S3Bucket, error) {
+	m.resolveCalls++
+	if m.resolved != nil {
+		return m.resolved, nil
+	}
+	return buckets, nil
 }
 
 func (m *mockClient) ListObjects(ctx context.Context, bucket, prefix, token, region string) (awss3.ListObjectsResult, error) {

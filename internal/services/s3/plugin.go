@@ -12,6 +12,7 @@ import (
 // S3Client defines the subset of s3.Client methods used by the plugin.
 type S3Client interface {
 	ListBuckets(ctx context.Context) ([]awss3.S3Bucket, error)
+	ResolveBucketRegions(ctx context.Context, buckets []awss3.S3Bucket) ([]awss3.S3Bucket, error)
 	ListObjects(ctx context.Context, bucket, prefix, continuationToken, region string) (awss3.ListObjectsResult, error)
 	GetObject(ctx context.Context, bucket, key, region string) ([]byte, error)
 }

@@ -11,21 +11,23 @@ import (
 	"tasnim.dev/aws-tui/internal/ui"
 )
 
-// instancesMsg carries the result of fetching instances.
-type instancesMsg struct {
+// instancesPageMsg carries one page of instances plus the token for the next.
+type instancesPageMsg struct {
 	instances []awsec2.EC2Instance
+	next      *string
 	err       error
 }
 
 // ListView displays EC2 instances in a table.
 type ListView struct {
-	client  EC2Client
-	router  plugin.Router
-	table   ui.TableView[awsec2.EC2Instance]
-	loading bool
-	err     error
-	region  string
-	profile string
+	client    EC2Client
+	router    plugin.Router
+	table     ui.TableView[awsec2.EC2Instance]
+	instances []awsec2.EC2Instance // accumulated across streamed pages
+	loading   bool
+	err       error
+	region    string
+	profile   string
 }
 
 // NewListView creates a new EC2 ListView.
@@ -78,27 +80,38 @@ func stateDot(state string) string {
 	}
 }
 
-func (lv *ListView) fetchInstances() tea.Cmd {
+// fetchPage loads a single page of instances; passing a nil token fetches the
+// first page.
+func (lv *ListView) fetchPage(token *string) tea.Cmd {
 	client := lv.client
 	return func() tea.Msg {
-		instances, _, err := client.ListInstances(context.TODO())
-		return instancesMsg{instances: instances, err: err}
+		instances, _, next, err := client.ListInstancesPage(context.TODO(), token)
+		return instancesPageMsg{instances: instances, next: next, err: err}
 	}
 }
 
 func (lv *ListView) Init() tea.Cmd {
-	return lv.fetchInstances()
+	lv.instances = nil
+	lv.err = nil
+	lv.loading = true
+	return lv.fetchPage(nil)
 }
 
 func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case instancesMsg:
+	case instancesPageMsg:
 		lv.loading = false
 		if msg.err != nil {
 			lv.err = msg.err
 			return lv, nil
 		}
-		lv.table.SetItems(msg.instances)
+		// Append this page and show results immediately; keep streaming if
+		// there are more pages.
+		lv.instances = append(lv.instances, msg.instances...)
+		lv.table.SetItems(lv.instances)
+		if msg.next != nil {
+			return lv, lv.fetchPage(msg.next)
+		}
 		return lv, nil
 
 	case tea.KeyPressMsg:
@@ -118,8 +131,7 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			lv.router.Pop()
 			return lv, nil
 		case "r":
-			lv.loading = true
-			return lv, lv.fetchInstances()
+			return lv, lv.Init()
 		}
 	}
 

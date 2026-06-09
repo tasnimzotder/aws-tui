@@ -11,6 +11,7 @@ import (
 // EC2Client defines the subset of ec2.Client methods used by the plugin.
 type EC2Client interface {
 	ListInstances(ctx context.Context) ([]awsec2.EC2Instance, awsec2.EC2Summary, error)
+	ListInstancesPage(ctx context.Context, token *string) ([]awsec2.EC2Instance, awsec2.EC2Summary, *string, error)
 	GetInstanceVolumes(ctx context.Context, volumeIDs []string) ([]awsec2.EBSVolume, error)
 }
 
