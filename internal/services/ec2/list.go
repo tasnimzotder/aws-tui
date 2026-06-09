@@ -29,7 +29,7 @@ type instancesPageMsg struct {
 type ListView struct {
 	client      EC2Client
 	router      plugin.Router
-	cache       *cache.DB
+	cache       *cache.Typed[awsec2.EC2Instance]
 	table       ui.TableView[awsec2.EC2Instance]
 	instances   []awsec2.EC2Instance // accumulated across streamed pages
 	loadedPages int
@@ -46,7 +46,7 @@ func NewListView(client EC2Client, router plugin.Router, region, profile string,
 	return &ListView{
 		client:  client,
 		router:  router,
-		cache:   cacheDB,
+		cache:   cache.NewTyped(cacheDB, "ec2", region, profile, instanceID, instanceName, cacheTTL),
 		table:   tv,
 		loading: true,
 		region:  region,
@@ -111,15 +111,8 @@ func (lv *ListView) Init() tea.Cmd {
 // loadFromCache populates the table from cached instances if any are present,
 // clearing the loading state so stale data shows while revalidation runs.
 func (lv *ListView) loadFromCache() {
-	if lv.cache == nil {
-		return
-	}
-	res, err := lv.cache.GetResources(context.TODO(), "ec2", lv.region, lv.profile)
-	if err != nil || len(res) == 0 {
-		return
-	}
-	items, err := cache.Decode[awsec2.EC2Instance](res)
-	if err != nil {
+	items, ok := lv.cache.Load(context.TODO())
+	if !ok {
 		return
 	}
 	lv.instances = items
@@ -129,14 +122,7 @@ func (lv *ListView) loadFromCache() {
 
 // saveToCache writes the currently loaded instances to the cache.
 func (lv *ListView) saveToCache() {
-	if lv.cache == nil {
-		return
-	}
-	res, err := cache.Encode(lv.instances, instanceID, instanceName)
-	if err != nil {
-		return
-	}
-	_ = lv.cache.ReplaceResources(context.TODO(), "ec2", lv.region, lv.profile, res, cacheTTL)
+	lv.cache.Save(context.TODO(), lv.instances)
 }
 
 func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {

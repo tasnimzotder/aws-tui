@@ -6,6 +6,7 @@ import (
 	"time"
 
 	awsvpc "tasnim.dev/aws-tui/internal/aws/vpc"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 )
 
@@ -28,12 +29,15 @@ type VPCClient interface {
 
 // Plugin implements plugin.ServicePlugin for AWS VPC.
 type Plugin struct {
-	client VPCClient
+	client  VPCClient
+	region  string
+	profile string
+	cache   *cache.DB
 }
 
-// NewPlugin creates a new VPC ServicePlugin.
-func NewPlugin(client VPCClient) *Plugin {
-	return &Plugin{client: client}
+// NewPlugin creates a new VPC ServicePlugin. cacheDB may be nil.
+func NewPlugin(client VPCClient, region, profile string, cacheDB *cache.DB) *Plugin {
+	return &Plugin{client: client, region: region, profile: profile, cache: cacheDB}
 }
 
 func (p *Plugin) ID() string   { return "vpc" }
@@ -65,7 +69,7 @@ func (p *Plugin) Summary(ctx context.Context) (plugin.ServiceSummary, error) {
 }
 
 func (p *Plugin) ListView(router plugin.Router) plugin.View {
-	return NewListView(p.client, router)
+	return NewListView(p.client, router, p.region, p.profile, p.cache)
 }
 
 func (p *Plugin) DetailView(router plugin.Router, id string) plugin.View {

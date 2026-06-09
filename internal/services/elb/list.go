@@ -8,9 +8,15 @@ import (
 	"charm.land/lipgloss/v2"
 
 	awselb "tasnim.dev/aws-tui/internal/aws/elb"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 	"tasnim.dev/aws-tui/internal/ui"
 )
+
+const cacheTTL = 300
+
+func lbID(lb awselb.ELBLoadBalancer) string   { return lb.ARN }
+func lbName(lb awselb.ELBLoadBalancer) string { return lb.Name }
 
 // loadBalancersMsg carries the result of fetching load balancers.
 type loadBalancersMsg struct {
@@ -22,20 +28,20 @@ type loadBalancersMsg struct {
 type ListView struct {
 	client  *awselb.Client
 	router  plugin.Router
+	cache   *cache.Typed[awselb.ELBLoadBalancer]
 	table   ui.TableView[awselb.ELBLoadBalancer]
 	loading bool
 	err     error
 }
 
-// NewListView creates a new ELB ListView.
-func NewListView(client *awselb.Client, router plugin.Router) *ListView {
+// NewListView creates a new ELB ListView. cacheDB may be nil.
+func NewListView(client *awselb.Client, router plugin.Router, region, profile string, cacheDB *cache.DB) *ListView {
 	cols := elbColumns()
-	tv := ui.NewTableView(cols, nil, func(lb awselb.ELBLoadBalancer) string {
-		return lb.ARN
-	})
+	tv := ui.NewTableView(cols, nil, lbID)
 	return &ListView{
 		client:  client,
 		router:  router,
+		cache:   cache.NewTyped(cacheDB, "elb", region, profile, lbID, lbName, cacheTTL),
 		table:   tv,
 		loading: true,
 	}
@@ -89,6 +95,10 @@ func (lv *ListView) fetchLoadBalancers() tea.Cmd {
 }
 
 func (lv *ListView) Init() tea.Cmd {
+	if items, ok := lv.cache.Load(context.Background()); ok {
+		lv.table.SetItems(items)
+		lv.loading = false
+	}
 	return lv.fetchLoadBalancers()
 }
 
@@ -97,10 +107,13 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case loadBalancersMsg:
 		lv.loading = false
 		if msg.err != nil {
-			lv.err = msg.err
+			if lv.table.FilteredCount() == 0 {
+				lv.err = msg.err
+			}
 			return lv, nil
 		}
 		lv.table.SetItems(msg.lbs)
+		lv.cache.Save(context.Background(), msg.lbs)
 		return lv, nil
 
 	case tea.KeyPressMsg:

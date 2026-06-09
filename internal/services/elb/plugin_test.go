@@ -71,7 +71,7 @@ func newMockClient(api *mockELBAPI) *awselb.Client {
 }
 
 func TestPluginMetadata(t *testing.T) {
-	p := NewPlugin(nil)
+	p := NewPlugin(nil, "", "", nil)
 	assert.Equal(t, "elb", p.ID())
 	assert.Equal(t, "ELB", p.Name())
 	// Icon may be empty; just ensure it doesn't panic.
@@ -79,7 +79,7 @@ func TestPluginMetadata(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
-	p := NewPlugin(nil)
+	p := NewPlugin(nil, "", "", nil)
 	cmds := p.Commands()
 
 	require.Len(t, cmds, 1)
@@ -90,7 +90,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestPollConfig(t *testing.T) {
-	p := NewPlugin(nil)
+	p := NewPlugin(nil, "", "", nil)
 	cfg := p.PollConfig()
 
 	assert.Equal(t, 60*time.Second, cfg.IdleInterval)

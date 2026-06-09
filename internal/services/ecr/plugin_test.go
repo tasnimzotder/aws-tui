@@ -34,7 +34,7 @@ func (m *mockECRClient) ListImages(ctx context.Context, repoName string) ([]awse
 }
 
 func TestPluginMetadata(t *testing.T) {
-	p := NewPlugin(nil)
+	p := NewPlugin(nil, "", "", nil)
 	assert.Equal(t, "ecr", p.ID())
 	assert.Equal(t, "ECR", p.Name())
 	assert.NotEmpty(t, p.Icon())
@@ -48,7 +48,7 @@ func TestSummary_WithRepos(t *testing.T) {
 			{Name: "app-worker", ImageCount: 3},
 		},
 	}
-	p := NewPlugin(client)
+	p := NewPlugin(client, "", "", nil)
 	summary, err := p.Summary(context.Background())
 
 	require.NoError(t, err)
@@ -60,7 +60,7 @@ func TestSummary_WithRepos(t *testing.T) {
 
 func TestSummary_Empty(t *testing.T) {
 	client := &mockECRClient{repos: nil}
-	p := NewPlugin(client)
+	p := NewPlugin(client, "", "", nil)
 	summary, err := p.Summary(context.Background())
 
 	require.NoError(t, err)
@@ -71,14 +71,14 @@ func TestSummary_Empty(t *testing.T) {
 
 func TestSummary_Error(t *testing.T) {
 	client := &mockECRClient{err: assert.AnError}
-	p := NewPlugin(client)
+	p := NewPlugin(client, "", "", nil)
 	_, err := p.Summary(context.Background())
 
 	assert.Error(t, err)
 }
 
 func TestCommands(t *testing.T) {
-	p := NewPlugin(nil)
+	p := NewPlugin(nil, "", "", nil)
 	cmds := p.Commands()
 
 	require.Len(t, cmds, 1)
@@ -90,7 +90,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestPollConfig(t *testing.T) {
-	p := NewPlugin(nil)
+	p := NewPlugin(nil, "", "", nil)
 	cfg := p.PollConfig()
 
 	assert.Equal(t, 2*time.Minute, cfg.IdleInterval)

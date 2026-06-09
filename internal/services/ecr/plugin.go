@@ -5,6 +5,7 @@ import (
 	"time"
 
 	awsecr "tasnim.dev/aws-tui/internal/aws/ecr"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 )
 
@@ -16,12 +17,15 @@ type ECRClient interface {
 
 // Plugin implements plugin.ServicePlugin for Amazon ECR.
 type Plugin struct {
-	client ECRClient
+	client  ECRClient
+	region  string
+	profile string
+	cache   *cache.DB
 }
 
-// NewPlugin creates a new ECR service plugin.
-func NewPlugin(client ECRClient) *Plugin {
-	return &Plugin{client: client}
+// NewPlugin creates a new ECR service plugin. cacheDB may be nil.
+func NewPlugin(client ECRClient, region, profile string, cacheDB *cache.DB) *Plugin {
+	return &Plugin{client: client, region: region, profile: profile, cache: cacheDB}
 }
 
 func (p *Plugin) ID() string   { return "ecr" }
@@ -48,7 +52,7 @@ func (p *Plugin) Summary(ctx context.Context) (plugin.ServiceSummary, error) {
 }
 
 func (p *Plugin) ListView(router plugin.Router) plugin.View {
-	return NewListView(p.client, router)
+	return NewListView(p.client, router, p.region, p.profile, p.cache)
 }
 
 func (p *Plugin) DetailView(router plugin.Router, id string) plugin.View {

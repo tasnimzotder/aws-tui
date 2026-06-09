@@ -5,6 +5,7 @@ import (
 	"time"
 
 	awselb "tasnim.dev/aws-tui/internal/aws/elb"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 )
 
@@ -13,11 +14,14 @@ type Plugin struct {
 	client       *awselb.Client
 	loadBalancers []awselb.ELBLoadBalancer
 	hasUnhealthy bool
+	region       string
+	profile      string
+	cache        *cache.DB
 }
 
-// NewPlugin creates a new ELB ServicePlugin.
-func NewPlugin(client *awselb.Client) *Plugin {
-	return &Plugin{client: client}
+// NewPlugin creates a new ELB ServicePlugin. cacheDB may be nil.
+func NewPlugin(client *awselb.Client, region, profile string, cacheDB *cache.DB) *Plugin {
+	return &Plugin{client: client, region: region, profile: profile, cache: cacheDB}
 }
 
 func (p *Plugin) ID() string   { return "elb" }
@@ -73,7 +77,7 @@ func mapSummary(ctx context.Context, client *awselb.Client, lbs []awselb.ELBLoad
 }
 
 func (p *Plugin) ListView(router plugin.Router) plugin.View {
-	return NewListView(p.client, router)
+	return NewListView(p.client, router, p.region, p.profile, p.cache)
 }
 
 func (p *Plugin) DetailView(router plugin.Router, id string) plugin.View {
