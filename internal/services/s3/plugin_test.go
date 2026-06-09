@@ -44,7 +44,7 @@ func (m *mockClient) GetObject(ctx context.Context, bucket, key, region string) 
 }
 
 func TestPluginMetadata(t *testing.T) {
-	p := NewPlugin(&mockClient{})
+	p := NewPlugin(&mockClient{}, "", "", nil)
 	assert.Equal(t, "s3", p.ID())
 	assert.Equal(t, "S3", p.Name())
 	// Icon may be empty; just verify it returns without panic
@@ -60,7 +60,7 @@ func TestSummary(t *testing.T) {
 				{Name: "bucket-3", Region: "us-east-1", CreatedAt: time.Now()},
 			},
 		}
-		p := NewPlugin(client)
+		p := NewPlugin(client, "", "", nil)
 		summary, err := p.Summary(context.Background())
 		require.NoError(t, err)
 		assert.Equal(t, 3, summary.Total)
@@ -71,7 +71,7 @@ func TestSummary(t *testing.T) {
 
 	t.Run("empty returns unknown health", func(t *testing.T) {
 		client := &mockClient{buckets: []awss3.S3Bucket{}}
-		p := NewPlugin(client)
+		p := NewPlugin(client, "", "", nil)
 		summary, err := p.Summary(context.Background())
 		require.NoError(t, err)
 		assert.Equal(t, 0, summary.Total)
@@ -80,14 +80,14 @@ func TestSummary(t *testing.T) {
 
 	t.Run("propagates error", func(t *testing.T) {
 		client := &mockClient{err: assert.AnError}
-		p := NewPlugin(client)
+		p := NewPlugin(client, "", "", nil)
 		_, err := p.Summary(context.Background())
 		assert.Error(t, err)
 	})
 }
 
 func TestCommands(t *testing.T) {
-	p := NewPlugin(&mockClient{})
+	p := NewPlugin(&mockClient{}, "", "", nil)
 	cmds := p.Commands()
 	require.Len(t, cmds, 1)
 	assert.Equal(t, "S3 Buckets", cmds[0].Title)
@@ -97,7 +97,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestPollConfig(t *testing.T) {
-	p := NewPlugin(&mockClient{})
+	p := NewPlugin(&mockClient{}, "", "", nil)
 	cfg := p.PollConfig()
 	assert.Equal(t, 5*time.Minute, cfg.IdleInterval)
 	assert.Equal(t, time.Duration(0), cfg.ActiveInterval)

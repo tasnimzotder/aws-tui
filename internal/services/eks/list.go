@@ -7,9 +7,12 @@ import (
 	"charm.land/lipgloss/v2"
 
 	awseks "tasnim.dev/aws-tui/internal/aws/eks"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 	"tasnim.dev/aws-tui/internal/ui"
 )
+
+func clusterID(c awseks.EKSCluster) string { return c.Name }
 
 // clustersMsg carries the result of fetching clusters.
 type clustersMsg struct {
@@ -21,6 +24,7 @@ type clustersMsg struct {
 type ListView struct {
 	client  *awseks.Client
 	router  plugin.Router
+	cache   *cache.Typed[awseks.EKSCluster]
 	table   ui.TableView[awseks.EKSCluster]
 	loading bool
 	err     error
@@ -28,15 +32,14 @@ type ListView struct {
 	profile string
 }
 
-// NewListView creates a new EKS ListView.
-func NewListView(client *awseks.Client, router plugin.Router, region, profile string) *ListView {
+// NewListView creates a new EKS ListView. cacheDB may be nil.
+func NewListView(client *awseks.Client, router plugin.Router, region, profile string, cacheDB *cache.DB) *ListView {
 	cols := clusterColumns()
-	tv := ui.NewTableView(cols, nil, func(c awseks.EKSCluster) string {
-		return c.Name
-	})
+	tv := ui.NewTableView(cols, nil, clusterID)
 	return &ListView{
 		client:  client,
 		router:  router,
+		cache:   cache.NewTyped(cacheDB, "eks", region, profile, clusterID, clusterID, 300),
 		table:   tv,
 		loading: true,
 		region:  region,
@@ -85,6 +88,10 @@ func (lv *ListView) fetchClusters() tea.Cmd {
 }
 
 func (lv *ListView) Init() tea.Cmd {
+	if items, ok := lv.cache.Load(context.TODO()); ok {
+		lv.table.SetItems(items)
+		lv.loading = false
+	}
 	return lv.fetchClusters()
 }
 
@@ -93,10 +100,13 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case clustersMsg:
 		lv.loading = false
 		if msg.err != nil {
-			lv.err = msg.err
+			if lv.table.FilteredCount() == 0 {
+				lv.err = msg.err
+			}
 			return lv, nil
 		}
 		lv.table.SetItems(msg.clusters)
+		lv.cache.Save(context.TODO(), msg.clusters)
 		return lv, nil
 
 	case tea.KeyPressMsg:

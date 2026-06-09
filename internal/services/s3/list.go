@@ -6,6 +6,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	awss3 "tasnim.dev/aws-tui/internal/aws/s3"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 	"tasnim.dev/aws-tui/internal/ui"
 )
@@ -25,21 +26,23 @@ type bucketsResolvedMsg struct {
 type ListView struct {
 	client  S3Client
 	router  plugin.Router
+	cache   *cache.Typed[awss3.S3Bucket]
 	table   ui.TableView[awss3.S3Bucket]
 	buckets []awss3.S3Bucket
 	loading bool
 	err     error
 }
 
-// NewListView creates a new S3 bucket ListView.
-func NewListView(client S3Client, router plugin.Router) *ListView {
+func bucketName(b awss3.S3Bucket) string { return b.Name }
+
+// NewListView creates a new S3 bucket ListView. cacheDB may be nil.
+func NewListView(client S3Client, router plugin.Router, region, profile string, cacheDB *cache.DB) *ListView {
 	cols := bucketColumns()
-	tv := ui.NewTableView(cols, nil, func(b awss3.S3Bucket) string {
-		return b.Name
-	})
+	tv := ui.NewTableView(cols, nil, bucketName)
 	return &ListView{
 		client:  client,
 		router:  router,
+		cache:   cache.NewTyped(cacheDB, "s3", region, profile, bucketName, bucketName, 300),
 		table:   tv,
 		loading: true,
 	}
@@ -80,6 +83,11 @@ func (lv *ListView) resolveRegions(buckets []awss3.S3Bucket) tea.Cmd {
 }
 
 func (lv *ListView) Init() tea.Cmd {
+	if items, ok := lv.cache.Load(context.TODO()); ok {
+		lv.buckets = items
+		lv.table.SetItems(items)
+		lv.loading = false
+	}
 	return lv.fetchBuckets()
 }
 
@@ -99,6 +107,7 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case bucketsResolvedMsg:
 		lv.buckets = msg.buckets
 		lv.table.SetItems(msg.buckets)
+		lv.cache.Save(context.TODO(), msg.buckets)
 		return lv, nil
 
 	case tea.KeyPressMsg:
