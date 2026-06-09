@@ -1,17 +1,71 @@
 package iam
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	awsiam "tasnim.dev/aws-tui/internal/aws/iam"
+	"tasnim.dev/aws-tui/internal/cache"
 )
 
+// Each IAM tab caches under its own key; switching to a tab shows cached data
+// instantly and then revalidates and re-saves.
+func TestListView_CachesPerTab(t *testing.T) {
+	db, err := cache.NewTestDB()
+	require.NoError(t, err)
+	defer db.Close()
+	ctx := context.Background()
+
+	seed, err := cache.Encode([]awsiam.IAMPolicy{{Name: "cached-pol", ARN: "arn:cached"}},
+		func(p awsiam.IAMPolicy) string { return p.ARN },
+		func(p awsiam.IAMPolicy) string { return p.Name })
+	require.NoError(t, err)
+	require.NoError(t, db.ReplaceResources(ctx, "iam:policies", "r", "p", seed, 300))
+
+	mock := &mockClient{policies: []awsiam.IAMPolicy{{Name: "fresh-pol", ARN: "arn:fresh"}}}
+	lv := NewListView(mock, nil, "r", "p", db)
+
+	m := runAll(tea.Model(lv), lv.Init()) // load Users tab
+	m, cmd := m.Update(key('3'))          // switch to Policies
+
+	assert.Contains(t, m.(*ListView).View().Content, "cached-pol", "cached policies show immediately")
+
+	m = runAll(m, cmd) // revalidate
+	assert.Contains(t, m.(*ListView).View().Content, "fresh-pol")
+
+	stored, err := db.GetResources(ctx, "iam:policies", "r", "p")
+	require.NoError(t, err)
+	got, err := cache.Decode[awsiam.IAMPolicy](stored)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "arn:fresh", got[0].ARN)
+}
+
 func key(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r} }
+
+// runAll executes a command and feeds the resulting messages back into the
+// model, recursing through batches, so async fetch→message→save flows complete.
+func runAll(m tea.Model, cmd tea.Cmd) tea.Model {
+	if cmd == nil {
+		return m
+	}
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok {
+		for _, c := range batch {
+			m = runAll(m, c)
+		}
+		return m
+	}
+	var next tea.Cmd
+	m, next = m.Update(msg)
+	return runAll(m, next)
+}
 
 // drain executes a command and recursively executes any batched sub-commands,
 // so fetch closures actually run (tea.Batch otherwise just returns a BatchMsg).
@@ -31,7 +85,7 @@ func drain(cmd tea.Cmd) {
 // 1000+ AWS-managed policies. Only the active (Users) tab loads on Init.
 func TestListView_InitOnlyLoadsActiveTab(t *testing.T) {
 	mock := &mockClient{}
-	lv := NewListView(mock, nil)
+	lv := NewListView(mock, nil, "", "", nil)
 
 	drain(lv.Init())
 
@@ -43,7 +97,7 @@ func TestListView_InitOnlyLoadsActiveTab(t *testing.T) {
 // Switching to a tab for the first time triggers exactly one fetch for it.
 func TestListView_SwitchingTabLoadsItLazily(t *testing.T) {
 	mock := &mockClient{policies: manyPolicies(3)}
-	lv := NewListView(mock, nil)
+	lv := NewListView(mock, nil, "", "", nil)
 	drain(lv.Init()) // loads users only
 
 	var m tea.Model = lv
@@ -74,7 +128,7 @@ func manyPolicies(n int) []awsiam.IAMPolicy {
 // After a resize, switching to a non-active tab must still render a windowed
 // table — every tab's table needs to be sized, not just the active one.
 func TestListView_InactiveTabIsWindowedAfterResize(t *testing.T) {
-	lv := NewListView(&mockClient{}, nil)
+	lv := NewListView(&mockClient{}, nil, "", "", nil)
 
 	var m tea.Model = lv
 	m, _ = m.Update(policiesMsg{policies: manyPolicies(100)})

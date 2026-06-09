@@ -8,6 +8,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	awsiam "tasnim.dev/aws-tui/internal/aws/iam"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 	"tasnim.dev/aws-tui/internal/ui"
 )
@@ -38,8 +39,13 @@ type ListView struct {
 	roles    ui.TableView[awsiam.IAMRole]
 	policies ui.TableView[awsiam.IAMPolicy]
 
-	loaded  [3]bool
-	loading [3]bool
+	usersCache    *cache.Typed[awsiam.IAMUser]
+	rolesCache    *cache.Typed[awsiam.IAMRole]
+	policiesCache *cache.Typed[awsiam.IAMPolicy]
+
+	started [3]bool // fetch initiated for this tab
+	loaded  [3]bool // has data to display
+	loading [3]bool // fetch in flight
 	errs    [3]error
 }
 
@@ -49,8 +55,9 @@ const (
 	tabPolicies
 )
 
-// NewListView creates a new IAM ListView with tabs for Users, Roles, and Policies.
-func NewListView(client IAMClient, router plugin.Router) *ListView {
+// NewListView creates a new IAM ListView with tabs for Users, Roles, and
+// Policies. cacheDB may be nil.
+func NewListView(client IAMClient, router plugin.Router, region, profile string, cacheDB *cache.DB) *ListView {
 	userCols := []ui.Column[awsiam.IAMUser]{
 		{Title: "Name", Width: 24, Field: func(u awsiam.IAMUser) string { return u.Name }},
 		{Title: "Created", Width: 12, Field: func(u awsiam.IAMUser) string {
@@ -82,13 +89,21 @@ func NewListView(client IAMClient, router plugin.Router) *ListView {
 		}},
 	}
 
+	userID := func(u awsiam.IAMUser) string { return u.Name }
+	roleID := func(r awsiam.IAMRole) string { return r.Name }
+	policyID := func(p awsiam.IAMPolicy) string { return p.ARN }
+	policyName := func(p awsiam.IAMPolicy) string { return p.Name }
+
 	return &ListView{
-		client:   client,
-		router:   router,
-		tabs:     ui.NewTabController([]string{"Users", "Roles", "Policies"}),
-		users:    ui.NewTableView(userCols, nil, func(u awsiam.IAMUser) string { return "user:" + u.Name }),
-		roles:    ui.NewTableView(roleCols, nil, func(r awsiam.IAMRole) string { return "role:" + r.Name }),
-		policies: ui.NewTableView(policyCols, nil, func(p awsiam.IAMPolicy) string { return p.ARN }),
+		client:        client,
+		router:        router,
+		tabs:          ui.NewTabController([]string{"Users", "Roles", "Policies"}),
+		users:         ui.NewTableView(userCols, nil, func(u awsiam.IAMUser) string { return "user:" + u.Name }),
+		roles:         ui.NewTableView(roleCols, nil, func(r awsiam.IAMRole) string { return "role:" + r.Name }),
+		policies:      ui.NewTableView(policyCols, nil, policyID),
+		usersCache:    cache.NewTyped(cacheDB, "iam:users", region, profile, userID, userID, 300),
+		rolesCache:    cache.NewTyped(cacheDB, "iam:roles", region, profile, roleID, roleID, 300),
+		policiesCache: cache.NewTyped(cacheDB, "iam:policies", region, profile, policyID, policyName, 300),
 	}
 }
 
@@ -117,9 +132,41 @@ func (lv *ListView) fetchTab(idx int) tea.Cmd {
 
 func (lv *ListView) Init() tea.Cmd {
 	// Load only the active tab; the rest load on first activation.
-	active := lv.tabs.Active()
-	lv.loading[active] = true
-	return lv.fetchTab(active)
+	return lv.startTab(lv.tabs.Active())
+}
+
+// startTab begins loading a tab the first time it is shown: it paints any
+// cached data instantly, then kicks off a revalidating fetch. It is a no-op if
+// the tab has already been started.
+func (lv *ListView) startTab(idx int) tea.Cmd {
+	if lv.started[idx] {
+		return nil
+	}
+	lv.started[idx] = true
+	lv.loadTabCache(idx)
+	lv.loading[idx] = true
+	return lv.fetchTab(idx)
+}
+
+// loadTabCache paints a tab's table from cache if present.
+func (lv *ListView) loadTabCache(idx int) {
+	switch idx {
+	case tabUsers:
+		if items, ok := lv.usersCache.Load(context.TODO()); ok {
+			lv.users.SetItems(items)
+			lv.loaded[idx] = true
+		}
+	case tabRoles:
+		if items, ok := lv.rolesCache.Load(context.TODO()); ok {
+			lv.roles.SetItems(items)
+			lv.loaded[idx] = true
+		}
+	case tabPolicies:
+		if items, ok := lv.policiesCache.Load(context.TODO()); ok {
+			lv.policies.SetItems(items)
+			lv.loaded[idx] = true
+		}
+	}
 }
 
 func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -139,6 +186,7 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		lv.errs[tabUsers] = msg.err
 		if msg.err == nil {
 			lv.users.SetItems(msg.users)
+			lv.usersCache.Save(context.TODO(), msg.users)
 		}
 		return lv, nil
 
@@ -148,6 +196,7 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		lv.errs[tabRoles] = msg.err
 		if msg.err == nil {
 			lv.roles.SetItems(msg.roles)
+			lv.rolesCache.Save(context.TODO(), msg.roles)
 		}
 		return lv, nil
 
@@ -157,6 +206,7 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		lv.errs[tabPolicies] = msg.err
 		if msg.err == nil {
 			lv.policies.SetItems(msg.policies)
+			lv.policiesCache.Save(context.TODO(), msg.policies)
 		}
 		return lv, nil
 
@@ -192,9 +242,8 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	active := lv.tabs.Active()
 
 	var loadCmd tea.Cmd
-	if active != prev && !lv.loaded[active] && !lv.loading[active] {
-		lv.loading[active] = true
-		loadCmd = lv.fetchTab(active)
+	if active != prev && !lv.started[active] {
+		loadCmd = lv.startTab(active)
 	}
 
 	// Forward to the active table.

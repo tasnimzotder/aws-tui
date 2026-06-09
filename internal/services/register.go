@@ -43,7 +43,7 @@ func Register(reg *plugin.Registry, cfg aws.Config, region, profile string, cach
 	reg.Add(svceks.NewPlugin(awseks.NewClient(awsekssdk.NewFromConfig(cfg)), region, profile, cacheDB))
 	reg.Add(svcvpc.NewPlugin(awsvpc.NewClient(ec2api), region, profile, cacheDB))
 	reg.Add(svcs3.NewPlugin(awss3.NewClient(awss3sdk.NewFromConfig(cfg)), region, profile, cacheDB))
-	reg.Add(svciam.NewPlugin(awsiam.NewClient(awsiamsdk.NewFromConfig(cfg))))
+	reg.Add(svciam.NewPlugin(awsiam.NewClient(awsiamsdk.NewFromConfig(cfg)), region, profile, cacheDB))
 	reg.Add(svcecr.NewPlugin(awsecr.NewClient(awsecrsdk.NewFromConfig(cfg)), region, profile, cacheDB))
 	reg.Add(svcelb.NewPlugin(awselb.NewClient(awselbsdk.NewFromConfig(cfg)), region, profile, cacheDB))
 	reg.Add(svccost.NewPlugin(awscost.NewClient(cfg)))
