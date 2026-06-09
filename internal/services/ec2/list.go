@@ -7,9 +7,16 @@ import (
 	"charm.land/lipgloss/v2"
 
 	awsec2 "tasnim.dev/aws-tui/internal/aws/ec2"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 	"tasnim.dev/aws-tui/internal/ui"
 )
+
+// cacheTTL is how long cached EC2 instances are considered fresh.
+const cacheTTL = 300
+
+func instanceID(i awsec2.EC2Instance) string   { return i.InstanceID }
+func instanceName(i awsec2.EC2Instance) string { return i.Name }
 
 // instancesPageMsg carries one page of instances plus the token for the next.
 type instancesPageMsg struct {
@@ -20,25 +27,26 @@ type instancesPageMsg struct {
 
 // ListView displays EC2 instances in a table.
 type ListView struct {
-	client    EC2Client
-	router    plugin.Router
-	table     ui.TableView[awsec2.EC2Instance]
-	instances []awsec2.EC2Instance // accumulated across streamed pages
-	loading   bool
-	err       error
-	region    string
-	profile   string
+	client      EC2Client
+	router      plugin.Router
+	cache       *cache.DB
+	table       ui.TableView[awsec2.EC2Instance]
+	instances   []awsec2.EC2Instance // accumulated across streamed pages
+	loadedPages int
+	loading     bool
+	err         error
+	region      string
+	profile     string
 }
 
-// NewListView creates a new EC2 ListView.
-func NewListView(client EC2Client, router plugin.Router, region, profile string) *ListView {
+// NewListView creates a new EC2 ListView. cacheDB may be nil to disable caching.
+func NewListView(client EC2Client, router plugin.Router, region, profile string, cacheDB *cache.DB) *ListView {
 	cols := ec2Columns()
-	tv := ui.NewTableView(cols, nil, func(i awsec2.EC2Instance) string {
-		return i.InstanceID
-	})
+	tv := ui.NewTableView(cols, nil, instanceID)
 	return &ListView{
 		client:  client,
 		router:  router,
+		cache:   cacheDB,
 		table:   tv,
 		loading: true,
 		region:  region,
@@ -93,8 +101,42 @@ func (lv *ListView) fetchPage(token *string) tea.Cmd {
 func (lv *ListView) Init() tea.Cmd {
 	lv.instances = nil
 	lv.err = nil
+	lv.loadedPages = 0
 	lv.loading = true
+	// Paint cached instances instantly, then revalidate from the API.
+	lv.loadFromCache()
 	return lv.fetchPage(nil)
+}
+
+// loadFromCache populates the table from cached instances if any are present,
+// clearing the loading state so stale data shows while revalidation runs.
+func (lv *ListView) loadFromCache() {
+	if lv.cache == nil {
+		return
+	}
+	res, err := lv.cache.GetResources(context.TODO(), "ec2", lv.region, lv.profile)
+	if err != nil || len(res) == 0 {
+		return
+	}
+	items, err := cache.Decode[awsec2.EC2Instance](res)
+	if err != nil {
+		return
+	}
+	lv.instances = items
+	lv.table.SetItems(items)
+	lv.loading = false
+}
+
+// saveToCache writes the currently loaded instances to the cache.
+func (lv *ListView) saveToCache() {
+	if lv.cache == nil {
+		return
+	}
+	res, err := cache.Encode(lv.instances, instanceID, instanceName)
+	if err != nil {
+		return
+	}
+	_ = lv.cache.ReplaceResources(context.TODO(), "ec2", lv.region, lv.profile, res, cacheTTL)
 }
 
 func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -102,16 +144,26 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case instancesPageMsg:
 		lv.loading = false
 		if msg.err != nil {
-			lv.err = msg.err
+			// Keep showing stale cached data on a revalidation failure; only
+			// surface the error when there is nothing to display.
+			if len(lv.instances) == 0 {
+				lv.err = msg.err
+			}
 			return lv, nil
 		}
-		// Append this page and show results immediately; keep streaming if
-		// there are more pages.
-		lv.instances = append(lv.instances, msg.instances...)
+		// The first fresh page replaces any cached data; later pages append.
+		if lv.loadedPages == 0 {
+			lv.instances = msg.instances
+		} else {
+			lv.instances = append(lv.instances, msg.instances...)
+		}
+		lv.loadedPages++
 		lv.table.SetItems(lv.instances)
 		if msg.next != nil {
 			return lv, lv.fetchPage(msg.next)
 		}
+		// Last page: persist the full result set.
+		lv.saveToCache()
 		return lv, nil
 
 	case tea.KeyPressMsg:

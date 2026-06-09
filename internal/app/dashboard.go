@@ -134,10 +134,10 @@ func (d *Dashboard) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		case "enter":
 			if len(plugins) > 0 && d.cursor < len(plugins) {
-				p := plugins[d.cursor]
-				view := p.ListView(d.router)
-				d.router.Push(view)
-				return d, view.Init()
+				id := plugins[d.cursor].ID()
+				// Route through the app's navigation message so the active
+				// plugin (and its poll interval) is tracked centrally.
+				return d, func() tea.Msg { return paletteNavigateMsg{pluginID: id} }
 			}
 		}
 		return d, nil

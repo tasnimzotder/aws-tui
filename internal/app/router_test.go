@@ -238,6 +238,7 @@ type fakePlugin struct {
 	id          string
 	listTitle   string
 	detailTitle string
+	poll        plugin.PollConfig
 }
 
 func (f *fakePlugin) ID() string   { return f.id }
@@ -253,4 +254,4 @@ func (f *fakePlugin) DetailView(router plugin.Router, id string) plugin.View {
 	return newFakeView(f.detailTitle)
 }
 func (f *fakePlugin) Commands() []plugin.Command   { return nil }
-func (f *fakePlugin) PollConfig() plugin.PollConfig { return plugin.PollConfig{} }
+func (f *fakePlugin) PollConfig() plugin.PollConfig { return f.poll }

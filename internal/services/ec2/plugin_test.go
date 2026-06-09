@@ -57,7 +57,7 @@ func TestSummary_OtherStates(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
-	p := NewPlugin(nil, "", "")
+	p := NewPlugin(nil, "", "", nil)
 	cmds := p.Commands()
 
 	require.Len(t, cmds, 1)
@@ -67,7 +67,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestPollConfig(t *testing.T) {
-	p := NewPlugin(nil, "", "")
+	p := NewPlugin(nil, "", "", nil)
 	cfg := p.PollConfig()
 
 	assert.Equal(t, 60*time.Second, cfg.IdleInterval)
@@ -135,7 +135,7 @@ func TestPollConfig_IsActive(t *testing.T) {
 }
 
 func TestPluginMetadata(t *testing.T) {
-	p := NewPlugin(nil, "", "")
+	p := NewPlugin(nil, "", "", nil)
 	assert.Equal(t, "ec2", p.ID())
 	assert.Equal(t, "EC2", p.Name())
 }

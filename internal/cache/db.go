@@ -89,6 +89,42 @@ func (db *DB) UpsertResources(ctx context.Context, service, region, profile stri
 	return tx.Commit()
 }
 
+// ReplaceResources makes the cached set for (service, region, profile) exactly
+// match resources: it deletes the existing rows and inserts the new set in a
+// single transaction, so resources that no longer exist upstream are removed.
+func (db *DB) ReplaceResources(ctx context.Context, service, region, profile string, resources []Resource, ttlSeconds int) error {
+	tx, err := db.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.ExecContext(ctx,
+		"DELETE FROM resources WHERE service = ? AND region = ? AND profile = ?",
+		service, region, profile); err != nil {
+		return err
+	}
+
+	q := db.queries.WithTx(tx)
+	now := time.Now().Unix()
+	for _, r := range resources {
+		if err := q.UpsertResource(ctx, sqlcgen.UpsertResourceParams{
+			Service:    service,
+			ResourceID: r.ID,
+			Region:     region,
+			Profile:    profile,
+			Name:       r.Name,
+			Data:       r.Data,
+			FetchedAt:  now,
+			TtlSeconds: int64(ttlSeconds),
+		}); err != nil {
+			return err
+		}
+	}
+
+	return tx.Commit()
+}
+
 // GetResources returns non-expired resources for the given service, region, and profile.
 func (db *DB) GetResources(ctx context.Context, service, region, profile string) ([]Resource, error) {
 	rows, err := db.queries.GetResources(ctx, sqlcgen.GetResourcesParams{

@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	awsec2 "tasnim.dev/aws-tui/internal/aws/ec2"
+	"tasnim.dev/aws-tui/internal/cache"
 )
 
 func strptr(s string) *string { return &s }
@@ -45,7 +46,7 @@ func TestListView_StreamsPages(t *testing.T) {
 		},
 		tokens: []*string{strptr("page2"), nil},
 	}
-	lv := NewListView(mock, nil, "us-east-1", "default")
+	lv := NewListView(mock, nil, "us-east-1", "default", nil)
 
 	var m tea.Model = lv
 	// First page arrives.
@@ -62,4 +63,44 @@ func TestListView_StreamsPages(t *testing.T) {
 	view = m.(*ListView).View().Content
 	assert.True(t, strings.Contains(view, "i-000") && strings.Contains(view, "i-003"),
 		"all streamed pages should be present")
+}
+
+// The list should paint cached instances instantly, then revalidate from the
+// API and write the fresh results back to the cache.
+func TestListView_RendersCachedThenRevalidates(t *testing.T) {
+	db, err := cache.NewTestDB()
+	require.NoError(t, err)
+	defer db.Close()
+	ctx := context.Background()
+
+	seed, err := cache.Encode([]awsec2.EC2Instance{{InstanceID: "i-cached", Name: "old"}},
+		func(i awsec2.EC2Instance) string { return i.InstanceID },
+		func(i awsec2.EC2Instance) string { return i.Name },
+	)
+	require.NoError(t, err)
+	require.NoError(t, db.UpsertResources(ctx, "ec2", "us-east-1", "default", seed, 300))
+
+	mock := &mockEC2{
+		pages:  [][]awsec2.EC2Instance{{{InstanceID: "i-fresh"}}},
+		tokens: []*string{nil},
+	}
+	lv := NewListView(mock, nil, "us-east-1", "default", db)
+
+	cmd := lv.Init()
+	assert.Contains(t, lv.View().Content, "i-cached", "cached data paints immediately")
+
+	var m tea.Model = lv
+	for cmd != nil {
+		m, cmd = m.Update(cmd())
+	}
+	view := m.(*ListView).View().Content
+	assert.Contains(t, view, "i-fresh", "revalidated data replaces cache")
+	assert.NotContains(t, view, "i-cached")
+
+	stored, err := db.GetResources(ctx, "ec2", "us-east-1", "default")
+	require.NoError(t, err)
+	got, err := cache.Decode[awsec2.EC2Instance](stored)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Equal(t, "i-fresh", got[0].InstanceID)
 }

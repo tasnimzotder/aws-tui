@@ -5,6 +5,7 @@ import (
 	"time"
 
 	awsec2 "tasnim.dev/aws-tui/internal/aws/ec2"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 )
 
@@ -18,14 +19,15 @@ type EC2Client interface {
 // Plugin implements plugin.ServicePlugin for AWS EC2 instances.
 type Plugin struct {
 	client    EC2Client
+	cache     *cache.DB
 	instances []awsec2.EC2Instance
 	region    string
 	profile   string
 }
 
-// NewPlugin creates a new EC2 ServicePlugin.
-func NewPlugin(client EC2Client, region, profile string) *Plugin {
-	return &Plugin{client: client, region: region, profile: profile}
+// NewPlugin creates a new EC2 ServicePlugin. cacheDB may be nil.
+func NewPlugin(client EC2Client, region, profile string, cacheDB *cache.DB) *Plugin {
+	return &Plugin{client: client, region: region, profile: profile, cache: cacheDB}
 }
 
 func (p *Plugin) ID() string   { return "ec2" }
@@ -70,7 +72,7 @@ func mapSummary(summary awsec2.EC2Summary) plugin.ServiceSummary {
 }
 
 func (p *Plugin) ListView(router plugin.Router) plugin.View {
-	return NewListView(p.client, router, p.region, p.profile)
+	return NewListView(p.client, router, p.region, p.profile, p.cache)
 }
 
 func (p *Plugin) DetailView(router plugin.Router, id string) plugin.View {
