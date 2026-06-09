@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+
 	awseks "tasnim.dev/aws-tui/internal/aws/eks"
 	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
@@ -12,15 +14,17 @@ import (
 // Plugin implements plugin.ServicePlugin for AWS EKS clusters.
 type Plugin struct {
 	client   *awseks.Client
+	cfg      aws.Config
 	clusters []awseks.EKSCluster
 	region   string
 	profile  string
 	cache    *cache.DB
 }
 
-// NewPlugin creates a new EKS ServicePlugin. cacheDB may be nil.
-func NewPlugin(client *awseks.Client, region, profile string, cacheDB *cache.DB) *Plugin {
-	return &Plugin{client: client, region: region, profile: profile, cache: cacheDB}
+// NewPlugin creates a new EKS ServicePlugin. cacheDB may be nil. cfg is used to
+// derive Kubernetes credentials for the pod view.
+func NewPlugin(client *awseks.Client, cfg aws.Config, region, profile string, cacheDB *cache.DB) *Plugin {
+	return &Plugin{client: client, cfg: cfg, region: region, profile: profile, cache: cacheDB}
 }
 
 func (p *Plugin) ID() string   { return "eks" }
@@ -60,7 +64,7 @@ func mapSummary(clusters []awseks.EKSCluster) plugin.ServiceSummary {
 }
 
 func (p *Plugin) ListView(router plugin.Router) plugin.View {
-	return NewListView(p.client, router, p.region, p.profile, p.cache)
+	return NewListView(p.client, router, p.region, p.profile, p.cache, p.cfg)
 }
 
 func (p *Plugin) DetailView(router plugin.Router, id string) plugin.View {

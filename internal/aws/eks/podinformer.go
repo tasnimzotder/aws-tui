@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
@@ -29,8 +30,22 @@ type PodInformer struct {
 	lister    listersv1.PodLister
 	synced    k8scache.InformerSynced
 
-	stop     chan struct{}
-	stopOnce sync.Once
+	stop      chan struct{}
+	stopOnce  sync.Once
+	startOnce sync.Once
+}
+
+// NewPodInformerForCluster builds a pod informer for an EKS cluster by deriving
+// a Kubernetes client from the cluster's endpoint/CA and a SigV4 token
+// provider. Pass namespace "" to watch all namespaces. Construction is
+// network-free; the watch only opens when Start is called.
+func NewPodInformerForCluster(cfg aws.Config, cluster EKSCluster, namespace string) (*PodInformer, error) {
+	tp := NewTokenProvider(cfg, cluster.Name)
+	k8s, err := NewK8sClient(cluster.Endpoint, cluster.CertAuthority, tp)
+	if err != nil {
+		return nil, err
+	}
+	return k8s.PodInformer(namespace), nil
 }
 
 // NewPodInformer creates a pod informer for the given namespace. Pass a
@@ -48,14 +63,18 @@ func NewPodInformer(client kubernetes.Interface, namespace string) *PodInformer 
 }
 
 // Start begins the watch and blocks until the cache has performed its initial
-// sync. The informer is stopped when ctx is cancelled or Stop is called.
+// sync. It is safe to call repeatedly (e.g. on each refresh): the watch and its
+// context-cancellation goroutine are started only once, while later calls just
+// re-confirm the cache is synced. The informer is stopped when ctx is cancelled
+// or Stop is called.
 func (p *PodInformer) Start(ctx context.Context) error {
-	go func() {
-		<-ctx.Done()
-		p.Stop()
-	}()
-
-	p.factory.Start(p.stop)
+	p.startOnce.Do(func() {
+		go func() {
+			<-ctx.Done()
+			p.Stop()
+		}()
+		p.factory.Start(p.stop)
+	})
 	if !k8scache.WaitForCacheSync(p.stop, p.synced) {
 		return fmt.Errorf("eks: pod informer cache failed to sync")
 	}

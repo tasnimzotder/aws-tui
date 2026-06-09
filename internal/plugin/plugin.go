@@ -54,6 +54,12 @@ type View interface {
 	KeyHints() []KeyHint
 }
 
+// Closer is an optional interface a View may implement to release long-lived
+// resources (e.g. a watch informer) when it is popped off the router stack.
+type Closer interface {
+	Close()
+}
+
 type Router interface {
 	Push(view View)
 	Pop()

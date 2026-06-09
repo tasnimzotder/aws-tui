@@ -195,6 +195,38 @@ func TestRouter(t *testing.T) {
 	}
 }
 
+// closableView implements plugin.View and plugin.Closer, counting Close calls.
+type closableView struct {
+	title  string
+	closed int
+}
+
+func (c *closableView) Init() tea.Cmd                     { return nil }
+func (c *closableView) Update(tea.Msg) (tea.Model, tea.Cmd) { return c, nil }
+func (c *closableView) View() tea.View                    { return tea.NewView("") }
+func (c *closableView) Title() string                     { return c.title }
+func (c *closableView) KeyHints() []plugin.KeyHint        { return nil }
+func (c *closableView) Close()                            { c.closed++ }
+
+func TestRouterClosesPoppedView(t *testing.T) {
+	r := NewRouter(newFakeView("root"))
+	cv := &closableView{title: "detail"}
+	r.Push(cv)
+	r.Pop()
+	assert.Equal(t, 1, cv.closed, "popping a Closer view should close it")
+}
+
+func TestRouterHomeClosesAllPopped(t *testing.T) {
+	r := NewRouter(newFakeView("root"))
+	a := &closableView{title: "a"}
+	b := &closableView{title: "b"}
+	r.Push(a)
+	r.Push(b)
+	r.Home()
+	assert.Equal(t, 1, a.closed)
+	assert.Equal(t, 1, b.closed)
+}
+
 // sizeRecordingView records the last WindowSizeMsg height it received.
 type sizeRecordingView struct {
 	gotHeight int

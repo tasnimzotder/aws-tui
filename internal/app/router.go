@@ -56,16 +56,28 @@ func (r *Router) Push(v plugin.View) {
 	}
 }
 
-// Pop removes the top view. It is a no-op when at the root.
+// Pop removes the top view, closing it if it implements Closer. It is a no-op
+// when at the root.
 func (r *Router) Pop() {
 	if len(r.stack) > 1 {
-		r.stack = r.stack[:len(r.stack)-1]
+		r.popClose()
 	}
 }
 
-// Home pops all views except the root.
+// Home pops all views except the root, closing each popped view.
 func (r *Router) Home() {
-	r.stack = r.stack[:1]
+	for len(r.stack) > 1 {
+		r.popClose()
+	}
+}
+
+// popClose removes and closes the top view. The caller guarantees depth > 1.
+func (r *Router) popClose() {
+	top := r.stack[len(r.stack)-1]
+	r.stack = r.stack[:len(r.stack)-1]
+	if c, ok := top.(plugin.Closer); ok {
+		c.Close()
+	}
 }
 
 // Current returns the view at the top of the stack.

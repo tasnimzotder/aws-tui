@@ -5,6 +5,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/aws/aws-sdk-go-v2/aws"
 
 	awseks "tasnim.dev/aws-tui/internal/aws/eks"
 	"tasnim.dev/aws-tui/internal/cache"
@@ -13,6 +14,13 @@ import (
 )
 
 func clusterID(c awseks.EKSCluster) string { return c.Name }
+
+// podsOpenMsg is the result of preparing a pod view for a cluster.
+type podsOpenMsg struct {
+	lister  PodLister
+	cluster string
+	err     error
+}
 
 // clustersMsg carries the result of fetching clusters.
 type clustersMsg struct {
@@ -24,6 +32,7 @@ type clustersMsg struct {
 type ListView struct {
 	client  *awseks.Client
 	router  plugin.Router
+	cfg     aws.Config
 	cache   *cache.Typed[awseks.EKSCluster]
 	table   ui.TableView[awseks.EKSCluster]
 	loading bool
@@ -32,18 +41,37 @@ type ListView struct {
 	profile string
 }
 
-// NewListView creates a new EKS ListView. cacheDB may be nil.
-func NewListView(client *awseks.Client, router plugin.Router, region, profile string, cacheDB *cache.DB) *ListView {
+// NewListView creates a new EKS ListView. cacheDB may be nil. cfg is used to
+// derive Kubernetes credentials when opening a cluster's pods.
+func NewListView(client *awseks.Client, router plugin.Router, region, profile string, cacheDB *cache.DB, cfg aws.Config) *ListView {
 	cols := clusterColumns()
 	tv := ui.NewTableView(cols, nil, clusterID)
 	return &ListView{
 		client:  client,
 		router:  router,
+		cfg:     cfg,
 		cache:   cache.NewTyped(cacheDB, "eks", region, profile, clusterID, clusterID, 300),
 		table:   tv,
 		loading: true,
 		region:  region,
 		profile: profile,
+	}
+}
+
+// openPods describes the selected cluster and prepares a watch-synced pod view.
+func (lv *ListView) openPods(name string) tea.Cmd {
+	client := lv.client
+	cfg := lv.cfg
+	return func() tea.Msg {
+		cluster, err := client.DescribeCluster(context.TODO(), name)
+		if err != nil {
+			return podsOpenMsg{err: err}
+		}
+		informer, err := awseks.NewPodInformerForCluster(cfg, cluster, "")
+		if err != nil {
+			return podsOpenMsg{err: err}
+		}
+		return podsOpenMsg{lister: informer, cluster: cluster.Name}
 	}
 }
 
@@ -102,6 +130,15 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		lv.err = cache.ApplyResult(context.TODO(), &lv.table, lv.cache, msg.clusters, msg.err)
 		return lv, nil
 
+	case podsOpenMsg:
+		if msg.err != nil {
+			lv.router.Toast(plugin.ToastError, "Pods: "+msg.err.Error())
+			return lv, nil
+		}
+		view := NewPodListView(msg.lister, lv.router, msg.cluster)
+		lv.router.Push(view)
+		return lv, view.Init()
+
 	case tea.KeyPressMsg:
 		if lv.loading {
 			return lv, nil
@@ -113,6 +150,11 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				view := NewDetailView(lv.client, lv.router, id, lv.region, lv.profile)
 				lv.router.Push(view)
 				return lv, view.Init()
+			}
+			return lv, nil
+		case "p":
+			if name := lv.table.SelectedID(); name != "" {
+				return lv, lv.openPods(name)
 			}
 			return lv, nil
 		case "esc", "backspace":
@@ -145,6 +187,7 @@ func (lv *ListView) Title() string { return "EKS Clusters" }
 func (lv *ListView) KeyHints() []plugin.KeyHint {
 	return []plugin.KeyHint{
 		{Key: "enter", Desc: "view details"},
+		{Key: "p", Desc: "view pods"},
 		{Key: "r", Desc: "refresh"},
 		{Key: "/", Desc: "filter"},
 		{Key: "s", Desc: "sort"},

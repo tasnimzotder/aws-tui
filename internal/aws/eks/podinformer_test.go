@@ -38,6 +38,23 @@ func TestPodInformer_ListsFromCache(t *testing.T) {
 	assert.Len(t, pods, 2)
 }
 
+// Start is called again on every refresh, so it must be safe to call more than
+// once (no panic, no duplicate watch).
+func TestPodInformer_StartIsIdempotent(t *testing.T) {
+	client := fake.NewSimpleClientset(testPod("default", "web-1", "Running", "node-a"))
+	pi := NewPodInformer(client, "default")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	require.NoError(t, pi.Start(ctx))
+	require.NoError(t, pi.Start(ctx)) // second call must not panic
+	defer pi.Stop()
+
+	pods, err := pi.List()
+	require.NoError(t, err)
+	assert.Len(t, pods, 1)
+}
+
 // New pods appearing in the cluster must show up in the cache via the watch,
 // without an explicit re-list.
 func TestPodInformer_ReflectsWatchUpdates(t *testing.T) {
