@@ -195,6 +195,44 @@ func TestRouter(t *testing.T) {
 	}
 }
 
+// sizeRecordingView records the last WindowSizeMsg height it received.
+type sizeRecordingView struct {
+	gotHeight int
+	gotWidth  int
+}
+
+func (s *sizeRecordingView) Init() tea.Cmd { return nil }
+func (s *sizeRecordingView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if ws, ok := msg.(tea.WindowSizeMsg); ok {
+		s.gotWidth = ws.Width
+		s.gotHeight = ws.Height
+	}
+	return s, nil
+}
+func (s *sizeRecordingView) View() tea.View             { return tea.NewView("") }
+func (s *sizeRecordingView) Title() string              { return "rec" }
+func (s *sizeRecordingView) KeyHints() []plugin.KeyHint { return nil }
+
+func TestContentHeight(t *testing.T) {
+	// Reserves the app frame (breadcrumb + status) so views never overflow.
+	assert.Equal(t, 50-chromeRows, contentHeight(50))
+	// Tiny terminals clamp to at least one content line.
+	assert.GreaterOrEqual(t, contentHeight(1), 1)
+	assert.GreaterOrEqual(t, contentHeight(0), 1)
+}
+
+func TestPushForwardsContentHeight(t *testing.T) {
+	root := newFakeView("root")
+	r := NewRouter(root)
+	r.SetSize(80, 50)
+
+	rec := &sizeRecordingView{}
+	r.Push(rec)
+
+	assert.Equal(t, 80, rec.gotWidth)
+	assert.Equal(t, contentHeight(50), rec.gotHeight)
+}
+
 // fakePlugin implements plugin.ServicePlugin for Navigate/NavigateDetail tests.
 type fakePlugin struct {
 	id          string

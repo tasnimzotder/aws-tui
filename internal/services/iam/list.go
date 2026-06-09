@@ -110,6 +110,15 @@ func (lv *ListView) Init() tea.Cmd {
 
 func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		// Reserve the tab bar + blank line above the table, and size every
+		// tab's table so inactive tabs are windowed too.
+		h := max(msg.Height-2, 1)
+		lv.users.SetSize(msg.Width, h)
+		lv.roles.SetSize(msg.Width, h)
+		lv.policies.SetSize(msg.Width, h)
+		return lv, nil
+
 	case usersMsg:
 		lv.loading = false
 		if msg.err != nil {

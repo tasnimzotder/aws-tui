@@ -128,8 +128,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.width = msg.Width
 		a.height = msg.Height
 		a.router.SetSize(msg.Width, msg.Height)
-		// Forward to current view.
-		_, cmd := a.router.Current().Update(msg)
+		// Forward content-area size (full height minus the app frame) so views
+		// size their tables without clipping the breadcrumb or status bar.
+		_, cmd := a.router.Current().Update(tea.WindowSizeMsg{
+			Width:  msg.Width,
+			Height: contentHeight(msg.Height),
+		})
 		return a, cmd
 
 	case tickMsg:

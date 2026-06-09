@@ -1,12 +1,49 @@
 package ui
 
 import (
+	"fmt"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPadRight(t *testing.T) {
+	t.Run("pads multibyte string by display width, not byte length", func(t *testing.T) {
+		// "café" is 4 runes / 5 bytes; padded to width 6 needs 2 trailing spaces.
+		assert.Equal(t, "café  ", padRight("café", 6))
+	})
+
+	t.Run("pads ANSI-colored content without corrupting escapes", func(t *testing.T) {
+		colored := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Render("●")
+		out := padRight(colored, 3)
+		assert.Equal(t, 3, lipgloss.Width(out)) // display width filled to 3
+		assert.Contains(t, out, "●")            // glyph intact
+	})
+
+	t.Run("truncates plain text by display width", func(t *testing.T) {
+		assert.Equal(t, "abc", padRight("abcdef", 3))
+	})
+
+	t.Run("truncates multibyte text on rune boundaries", func(t *testing.T) {
+		assert.Equal(t, "hél", padRight("héllo", 3))
+	})
+}
+
+// manyItems builds n items named item-000, item-001, ... for windowing tests.
+func manyItems(n int) []testItem {
+	items := make([]testItem, n)
+	for i := range items {
+		items[i] = testItem{
+			id:     fmt.Sprintf("%d", i),
+			name:   fmt.Sprintf("item-%03d", i),
+			status: "running",
+		}
+	}
+	return items
+}
 
 type testItem struct {
 	id     string
@@ -155,6 +192,19 @@ func TestTableView(t *testing.T) {
 			},
 		},
 		{
+			name: "filter matches per-column, not across column boundaries",
+			fn: func(t *testing.T) {
+				tv := newTestTable()
+				tv, _ = tv.Update(keyPress('/'))
+				// "alpha running" spans the Name and Status columns; no single
+				// column contains it, so nothing should match.
+				for _, ch := range "alpha running" {
+					tv, _ = tv.Update(keyPress(ch))
+				}
+				assert.Equal(t, 0, tv.FilteredCount())
+			},
+		},
+		{
 			name: "escape in filter mode clears filter and exits",
 			fn: func(t *testing.T) {
 				tv := newTestTable()
@@ -239,6 +289,26 @@ func TestTableView(t *testing.T) {
 			},
 		},
 		{
+			name: "items stay aligned with search blobs after sort reorders filtered",
+			fn: func(t *testing.T) {
+				tv := NewTableView(testColumns(), nil, testIDFunc)
+				tv.SetItems([]testItem{
+					{id: "1", name: "zebra", status: "alive"},
+					{id: "2", name: "apple", status: "dead"},
+				})
+				// Default sort asc by name reorders the visible list to apple,
+				// zebra. Filtering must still consult each item's own blob; if
+				// filtered aliased allItems and the sort reordered the backing
+				// array, the blob index would desync and match the wrong row.
+				tv, _ = tv.Update(keyPress('/'))
+				for _, ch := range "dead" {
+					tv, _ = tv.Update(keyPress(ch))
+				}
+				assert.Equal(t, 1, tv.FilteredCount())
+				assert.Equal(t, "apple", tv.SelectedItem().name)
+			},
+		},
+		{
 			name: "backspace in filter mode removes last char",
 			fn: func(t *testing.T) {
 				tv := newTestTable()
@@ -272,6 +342,80 @@ func TestTableView(t *testing.T) {
 				tv := newTestTable()
 				cmd := tv.Init()
 				assert.Nil(t, cmd)
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			tt.fn(t)
+		})
+	}
+}
+
+func TestTableViewWindowing(t *testing.T) {
+	tests := []struct {
+		name string
+		fn   func(t *testing.T)
+	}{
+		{
+			name: "renders only rows that fit in height",
+			fn: func(t *testing.T) {
+				tv := NewTableView(testColumns(), manyItems(100), testIDFunc)
+				tv.SetSize(80, 10) // 10 lines => 9 item rows after header
+				view := tv.View()
+				assert.Contains(t, view, "item-000")
+				assert.Contains(t, view, "item-008")
+				assert.NotContains(t, view, "item-009")
+				assert.NotContains(t, view, "item-099")
+			},
+		},
+		{
+			name: "cursor moving below viewport scrolls window down",
+			fn: func(t *testing.T) {
+				tv := NewTableView(testColumns(), manyItems(100), testIDFunc)
+				tv.SetSize(80, 10)
+				for range 50 {
+					tv, _ = tv.Update(keyPress('j'))
+				}
+				view := tv.View()
+				assert.Contains(t, view, "item-050") // cursor row visible
+				assert.NotContains(t, view, "item-000") // scrolled off the top
+			},
+		},
+		{
+			name: "scrolling back up brings earlier rows into view",
+			fn: func(t *testing.T) {
+				tv := NewTableView(testColumns(), manyItems(100), testIDFunc)
+				tv.SetSize(80, 10)
+				for range 50 {
+					tv, _ = tv.Update(keyPress('j'))
+				}
+				for range 50 {
+					tv, _ = tv.Update(keyPress('k'))
+				}
+				view := tv.View()
+				assert.Contains(t, view, "item-000")
+				assert.NotContains(t, view, "item-099")
+			},
+		},
+		{
+			name: "unsized table renders all rows (legacy behavior)",
+			fn: func(t *testing.T) {
+				tv := NewTableView(testColumns(), manyItems(20), testIDFunc)
+				// No SetSize call => height 0
+				view := tv.View()
+				assert.Contains(t, view, "item-000")
+				assert.Contains(t, view, "item-019")
+			},
+		},
+		{
+			name: "WindowSizeMsg sets the table size",
+			fn: func(t *testing.T) {
+				tv := NewTableView(testColumns(), manyItems(100), testIDFunc)
+				tv, _ = tv.Update(tea.WindowSizeMsg{Width: 80, Height: 10})
+				view := tv.View()
+				assert.NotContains(t, view, "item-099")
 			},
 		},
 	}

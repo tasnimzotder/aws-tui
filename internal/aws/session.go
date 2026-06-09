@@ -24,7 +24,13 @@ type Session struct {
 // NewSession loads an AWS config with optional region and profile overrides and
 // returns a Session wrapping the result.
 func NewSession(ctx context.Context, region, profile string) (*Session, error) {
-	opts := []func(*config.LoadOptions) error{}
+	opts := []func(*config.LoadOptions) error{
+		// Adaptive mode adds a client-side rate limiter that backs off before
+		// requests when throttling is detected — important when fanning out
+		// across many services and auto-refreshing against large accounts.
+		config.WithRetryMode(aws.RetryModeAdaptive),
+		config.WithRetryMaxAttempts(10),
+	}
 	if profile != "" {
 		opts = append(opts, config.WithSharedConfigProfile(profile))
 	}
