@@ -5,6 +5,7 @@ import (
 	"time"
 
 	awsiam "tasnim.dev/aws-tui/internal/aws/iam"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 )
 
@@ -24,12 +25,15 @@ type IAMClient interface {
 
 // Plugin implements plugin.ServicePlugin for AWS IAM.
 type Plugin struct {
-	client IAMClient
+	client  IAMClient
+	region  string
+	profile string
+	cache   *cache.DB
 }
 
-// NewPlugin creates a new IAM ServicePlugin.
-func NewPlugin(client IAMClient) *Plugin {
-	return &Plugin{client: client}
+// NewPlugin creates a new IAM ServicePlugin. cacheDB may be nil.
+func NewPlugin(client IAMClient, region, profile string, cacheDB *cache.DB) *Plugin {
+	return &Plugin{client: client, region: region, profile: profile, cache: cacheDB}
 }
 
 func (p *Plugin) ID() string   { return "iam" }
@@ -51,7 +55,7 @@ func (p *Plugin) Summary(ctx context.Context) (plugin.ServiceSummary, error) {
 }
 
 func (p *Plugin) ListView(router plugin.Router) plugin.View {
-	return NewListView(p.client, router)
+	return NewListView(p.client, router, p.region, p.profile, p.cache)
 }
 
 func (p *Plugin) DetailView(router plugin.Router, id string) plugin.View {

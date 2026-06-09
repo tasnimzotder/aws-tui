@@ -10,6 +10,8 @@ import (
 	awsiamsdk "github.com/aws/aws-sdk-go-v2/service/iam"
 	awss3sdk "github.com/aws/aws-sdk-go-v2/service/s3"
 
+	"tasnim.dev/aws-tui/internal/cache"
+
 	awscost "tasnim.dev/aws-tui/internal/aws/cost"
 	awsec2 "tasnim.dev/aws-tui/internal/aws/ec2"
 	awsecr "tasnim.dev/aws-tui/internal/aws/ecr"
@@ -32,17 +34,17 @@ import (
 )
 
 // Register creates all AWS service clients from the given config and registers
-// their corresponding service plugins with the registry.
-func Register(reg *plugin.Registry, cfg aws.Config, region, profile string) {
+// their corresponding service plugins with the registry. cacheDB may be nil.
+func Register(reg *plugin.Registry, cfg aws.Config, region, profile string, cacheDB *cache.DB) {
 	ec2api := awsec2sdk.NewFromConfig(cfg)
 
-	reg.Add(svcec2.NewPlugin(awsec2.NewClient(ec2api), region, profile))
-	reg.Add(svcecs.NewPlugin(awsecs.NewClient(awsecssdk.NewFromConfig(cfg)), region, profile))
-	reg.Add(svceks.NewPlugin(awseks.NewClient(awsekssdk.NewFromConfig(cfg)), region, profile))
-	reg.Add(svcvpc.NewPlugin(awsvpc.NewClient(ec2api)))
-	reg.Add(svcs3.NewPlugin(awss3.NewClient(awss3sdk.NewFromConfig(cfg))))
-	reg.Add(svciam.NewPlugin(awsiam.NewClient(awsiamsdk.NewFromConfig(cfg))))
-	reg.Add(svcecr.NewPlugin(awsecr.NewClient(awsecrsdk.NewFromConfig(cfg))))
-	reg.Add(svcelb.NewPlugin(awselb.NewClient(awselbsdk.NewFromConfig(cfg))))
+	reg.Add(svcec2.NewPlugin(awsec2.NewClient(ec2api), region, profile, cacheDB))
+	reg.Add(svcecs.NewPlugin(awsecs.NewClient(awsecssdk.NewFromConfig(cfg)), region, profile, cacheDB))
+	reg.Add(svceks.NewPlugin(awseks.NewClient(awsekssdk.NewFromConfig(cfg)), cfg, region, profile, cacheDB))
+	reg.Add(svcvpc.NewPlugin(awsvpc.NewClient(ec2api), region, profile, cacheDB))
+	reg.Add(svcs3.NewPlugin(awss3.NewClient(awss3sdk.NewFromConfig(cfg)), region, profile, cacheDB))
+	reg.Add(svciam.NewPlugin(awsiam.NewClient(awsiamsdk.NewFromConfig(cfg)), region, profile, cacheDB))
+	reg.Add(svcecr.NewPlugin(awsecr.NewClient(awsecrsdk.NewFromConfig(cfg)), region, profile, cacheDB))
+	reg.Add(svcelb.NewPlugin(awselb.NewClient(awselbsdk.NewFromConfig(cfg)), region, profile, cacheDB))
 	reg.Add(svccost.NewPlugin(awscost.NewClient(cfg)))
 }

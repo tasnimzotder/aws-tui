@@ -84,7 +84,7 @@ func runApp(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		logger.Error("failed to create AWS session", "err", err)
 	} else {
-		services.Register(reg, sess.Config, r, p)
+		services.Register(reg, sess.Config, r, p, cacheDB)
 	}
 
 	application := app.New(app.AppConfig{

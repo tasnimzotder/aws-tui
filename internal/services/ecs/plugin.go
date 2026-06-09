@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"tasnim.dev/aws-tui/internal/aws/ecs"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 )
 
@@ -26,11 +27,12 @@ type Plugin struct {
 	hasPendingTask bool
 	region         string
 	profile        string
+	cache          *cache.DB
 }
 
-// NewPlugin creates a new ECS service plugin.
-func NewPlugin(client ECSClient, region, profile string) *Plugin {
-	return &Plugin{client: client, region: region, profile: profile}
+// NewPlugin creates a new ECS service plugin. cacheDB may be nil.
+func NewPlugin(client ECSClient, region, profile string, cacheDB *cache.DB) *Plugin {
+	return &Plugin{client: client, region: region, profile: profile, cache: cacheDB}
 }
 
 func (p *Plugin) ID() string   { return "ecs" }
@@ -82,7 +84,7 @@ func (p *Plugin) Summary(ctx context.Context) (plugin.ServiceSummary, error) {
 }
 
 func (p *Plugin) ListView(router plugin.Router) plugin.View {
-	return NewClusterListView(p.client, router, p.region, p.profile)
+	return NewClusterListView(p.client, router, p.region, p.profile, p.cache)
 }
 
 func (p *Plugin) DetailView(router plugin.Router, id string) plugin.View {

@@ -7,6 +7,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Column defines a column in a TableView.
@@ -20,6 +21,7 @@ type Column[T any] struct {
 type TableView[T any] struct {
 	columns []Column[T]
 	allItems []T
+	allBlobs []string // per-item lowercased search text, columns joined by '\n'
 	filtered []T
 	idFunc  func(T) string
 
@@ -29,6 +31,7 @@ type TableView[T any] struct {
 	filtering  bool
 	filterText string
 	scrollX    int
+	scrollY    int
 
 	width  int
 	height int
@@ -38,13 +41,30 @@ type TableView[T any] struct {
 func NewTableView[T any](cols []Column[T], items []T, idFunc func(T) string) TableView[T] {
 	tv := TableView[T]{
 		columns:  cols,
-		allItems: make([]T, len(items)),
+		allItems: items,
 		idFunc:   idFunc,
 		sortAsc:  true,
 	}
-	copy(tv.allItems, items)
+	tv.rebuildBlobs()
 	tv.applyFilterAndSort()
 	return tv
+}
+
+// rebuildBlobs precomputes a lowercased search string per item so filtering is
+// a single Contains per item instead of lowercasing every column on every
+// keystroke. Columns are joined with '\n' so a query can't match across a
+// column boundary (preserving per-column filter semantics).
+func (tv *TableView[T]) rebuildBlobs() {
+	tv.allBlobs = make([]string, len(tv.allItems))
+	parts := make([]string, len(tv.columns))
+	for i, item := range tv.allItems {
+		for c, col := range tv.columns {
+			// Strip ANSI so a query can't match escape-sequence bytes from a
+			// styled cell (e.g. the digits in "\x1b[38;5;42m").
+			parts[c] = strings.ToLower(ansi.Strip(col.Field(item)))
+		}
+		tv.allBlobs[i] = strings.Join(parts, "\n")
+	}
 }
 
 // Cursor returns the current cursor position.
@@ -72,6 +92,11 @@ func (tv TableView[T]) FilteredCount() int {
 	return len(tv.filtered)
 }
 
+// ItemCount returns the total number of items, ignoring any active filter.
+func (tv TableView[T]) ItemCount() int {
+	return len(tv.allItems)
+}
+
 // SelectedItem returns the item at the current cursor position.
 // Returns the zero value of T if there are no items.
 func (tv TableView[T]) SelectedItem() T {
@@ -90,10 +115,12 @@ func (tv TableView[T]) SelectedID() string {
 	return tv.idFunc(tv.filtered[tv.cursor])
 }
 
-// SetItems replaces the item list and reapplies filter and sort.
+// SetItems replaces the item list and reapplies filter and sort. It takes
+// ownership of items; callers must not mutate the slice afterward. The sorted
+// view is kept in a separate slice, so items is never reordered in place.
 func (tv *TableView[T]) SetItems(items []T) {
-	tv.allItems = make([]T, len(items))
-	copy(tv.allItems, items)
+	tv.allItems = items
+	tv.rebuildBlobs()
 	tv.applyFilterAndSort()
 }
 
@@ -101,6 +128,43 @@ func (tv *TableView[T]) SetItems(items []T) {
 func (tv *TableView[T]) SetSize(w, h int) {
 	tv.width = w
 	tv.height = h
+	tv.clampScroll()
+}
+
+// visibleRows returns how many item rows fit in the current height, reserving
+// one line for the header. A non-positive height means the table has not been
+// sized yet, so all rows are rendered (legacy behavior).
+func (tv TableView[T]) visibleRows() int {
+	if tv.height <= 0 {
+		return len(tv.filtered)
+	}
+	n := tv.height - 1
+	if n < 1 {
+		n = 1
+	}
+	return n
+}
+
+// clampScroll keeps scrollY in range and ensures the cursor stays within the
+// visible window.
+func (tv *TableView[T]) clampScroll() {
+	vis := tv.visibleRows()
+	if vis <= 0 {
+		tv.scrollY = 0
+		return
+	}
+	if tv.cursor < tv.scrollY {
+		tv.scrollY = tv.cursor
+	}
+	if tv.cursor >= tv.scrollY+vis {
+		tv.scrollY = tv.cursor - vis + 1
+	}
+	if maxScroll := len(tv.filtered) - vis; tv.scrollY > maxScroll {
+		tv.scrollY = maxScroll
+	}
+	if tv.scrollY < 0 {
+		tv.scrollY = 0
+	}
 }
 
 // Init satisfies the Bubble Tea Model interface.
@@ -110,6 +174,11 @@ func (tv TableView[T]) Init() tea.Cmd {
 
 // Update handles key messages for navigation, sorting, and filtering.
 func (tv TableView[T]) Update(msg tea.Msg) (TableView[T], tea.Cmd) {
+	if ws, ok := msg.(tea.WindowSizeMsg); ok {
+		tv.SetSize(ws.Width, ws.Height)
+		return tv, nil
+	}
+
 	km, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return tv, nil
@@ -124,10 +193,12 @@ func (tv TableView[T]) Update(msg tea.Msg) (TableView[T], tea.Cmd) {
 		if len(tv.filtered) > 0 && tv.cursor < len(tv.filtered)-1 {
 			tv.cursor++
 		}
+		tv.clampScroll()
 	case "k", "up":
 		if tv.cursor > 0 {
 			tv.cursor--
 		}
+		tv.clampScroll()
 	case "h":
 		if tv.scrollX > 0 {
 			tv.scrollX -= 4
@@ -188,8 +259,8 @@ func (tv *TableView[T]) applyFilterAndSort() {
 	} else {
 		query := strings.ToLower(tv.filterText)
 		tv.filtered = nil
-		for _, item := range tv.allItems {
-			if tv.matchesFilter(item, query) {
+		for i, item := range tv.allItems {
+			if strings.Contains(tv.allBlobs[i], query) {
 				tv.filtered = append(tv.filtered, item)
 			}
 		}
@@ -216,16 +287,8 @@ func (tv *TableView[T]) applyFilterAndSort() {
 			tv.cursor = 0
 		}
 	}
-}
 
-func (tv *TableView[T]) matchesFilter(item T, query string) bool {
-	for _, col := range tv.columns {
-		val := strings.ToLower(col.Field(item))
-		if strings.Contains(val, query) {
-			return true
-		}
-	}
-	return false
+	tv.clampScroll()
 }
 
 // View renders the table with header, rows, and optional filter bar.
@@ -289,8 +352,11 @@ func (tv TableView[T]) View() string {
 	b.WriteString(headerStyle.Render(hscroll(headerLine, tv.scrollX)))
 	b.WriteString("\n")
 
-	// Rows
-	for i, item := range tv.filtered {
+	// Rows — render only the slice visible in the current viewport.
+	start := max(tv.scrollY, 0)
+	end := min(start+tv.visibleRows(), len(tv.filtered))
+	for i := start; i < end; i++ {
+		item := tv.filtered[i]
 		var rowParts []string
 		for _, col := range tv.columns {
 			rowParts = append(rowParts, padRight(col.Field(item), col.Width))
@@ -315,9 +381,17 @@ func (tv TableView[T]) View() string {
 	return b.String()
 }
 
+// padRight pads or truncates s to exactly width display columns, measuring by
+// rendered width (ANSI- and multibyte-aware) rather than byte length so colored
+// cells and non-ASCII names are never cut mid-escape or mid-rune.
 func padRight(s string, width int) string {
-	if len(s) >= width {
-		return s[:width]
+	w := lipgloss.Width(s)
+	switch {
+	case w == width:
+		return s
+	case w < width:
+		return s + strings.Repeat(" ", width-w)
+	default:
+		return ansi.Truncate(s, width, "")
 	}
-	return s + strings.Repeat(" ", width-len(s))
 }

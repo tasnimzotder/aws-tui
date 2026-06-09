@@ -50,7 +50,7 @@ func (m mockRouter) Toast(_ plugin.ToastLevel, _ string) {}
 // --- tests ---
 
 func TestPlugin_IDNameIcon(t *testing.T) {
-	p := NewPlugin(&mockClient{}, "", "")
+	p := NewPlugin(&mockClient{}, "", "", nil)
 	assert.Equal(t, "ecs", p.ID())
 	assert.Equal(t, "ECS", p.Name())
 	assert.NotEmpty(t, p.Icon())
@@ -101,7 +101,7 @@ func TestPlugin_Summary(t *testing.T) {
 					return tt.clusters, tt.err
 				},
 			}
-			p := NewPlugin(client, "", "")
+			p := NewPlugin(client, "", "", nil)
 			summary, err := p.Summary(context.Background())
 
 			if tt.err != nil {
@@ -118,7 +118,7 @@ func TestPlugin_Summary(t *testing.T) {
 }
 
 func TestPlugin_Commands(t *testing.T) {
-	p := NewPlugin(&mockClient{}, "", "")
+	p := NewPlugin(&mockClient{}, "", "", nil)
 	cmds := p.Commands()
 	require.NotEmpty(t, cmds)
 	assert.Equal(t, "List ECS Clusters", cmds[0].Title)
@@ -133,7 +133,7 @@ func TestPlugin_PollConfig(t *testing.T) {
 			}, nil
 		},
 	}
-	p := NewPlugin(client, "", "")
+	p := NewPlugin(client, "", "", nil)
 
 	cfg := p.PollConfig()
 	assert.Equal(t, 30_000_000_000, int(cfg.IdleInterval))  // 30s in ns
@@ -150,14 +150,14 @@ func TestPlugin_PollConfig(t *testing.T) {
 }
 
 func TestPlugin_ListView(t *testing.T) {
-	p := NewPlugin(&mockClient{}, "", "")
+	p := NewPlugin(&mockClient{}, "", "", nil)
 	view := p.ListView(mockRouter{})
 	require.NotNil(t, view)
 	assert.Equal(t, "ECS Clusters", view.Title())
 }
 
 func TestPlugin_DetailView(t *testing.T) {
-	p := NewPlugin(&mockClient{}, "", "")
+	p := NewPlugin(&mockClient{}, "", "", nil)
 	view := p.DetailView(mockRouter{}, "prod/my-service")
 	require.NotNil(t, view)
 	assert.Equal(t, "ECS Detail", view.Title())

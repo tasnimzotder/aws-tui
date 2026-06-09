@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
+
 	awseks "tasnim.dev/aws-tui/internal/aws/eks"
 	"tasnim.dev/aws-tui/internal/plugin"
 
@@ -46,7 +48,7 @@ func TestMapSummary_Empty(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
-	p := NewPlugin(nil, "", "")
+	p := NewPlugin(nil, aws.Config{}, "", "", nil)
 	cmds := p.Commands()
 
 	require.Len(t, cmds, 1)
@@ -58,7 +60,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestPollConfig(t *testing.T) {
-	p := NewPlugin(nil, "", "")
+	p := NewPlugin(nil, aws.Config{}, "", "", nil)
 	cfg := p.PollConfig()
 
 	assert.Equal(t, 60*time.Second, cfg.IdleInterval)
@@ -119,7 +121,7 @@ func TestPollConfig_IsActive(t *testing.T) {
 }
 
 func TestPluginMetadata(t *testing.T) {
-	p := NewPlugin(nil, "", "")
+	p := NewPlugin(nil, aws.Config{}, "", "", nil)
 	assert.Equal(t, "eks", p.ID())
 	assert.Equal(t, "EKS", p.Name())
 }

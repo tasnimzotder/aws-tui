@@ -8,9 +8,13 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"tasnim.dev/aws-tui/internal/aws/ecs"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 	"tasnim.dev/aws-tui/internal/ui"
 )
+
+func clusterARN(c ecs.ECSCluster) string  { return c.ARN }
+func clusterName(c ecs.ECSCluster) string { return c.Name }
 
 // --- messages ---
 
@@ -52,6 +56,7 @@ func statusDot(status string) string {
 type ClusterListView struct {
 	client   ECSClient
 	router   plugin.Router
+	cache    *cache.Typed[ecs.ECSCluster]
 	table    ui.TableView[ecs.ECSCluster]
 	loading  bool
 	err      error
@@ -60,8 +65,8 @@ type ClusterListView struct {
 	profile  string
 }
 
-// NewClusterListView creates a new cluster list view.
-func NewClusterListView(client ECSClient, router plugin.Router, region, profile string) *ClusterListView {
+// NewClusterListView creates a new cluster list view. cacheDB may be nil.
+func NewClusterListView(client ECSClient, router plugin.Router, region, profile string, cacheDB *cache.DB) *ClusterListView {
 	cols := []ui.Column[ecs.ECSCluster]{
 		{Title: "Status", Width: 6, Field: func(c ecs.ECSCluster) string { return statusDot(c.Status) }},
 		{Title: "Name", Width: 30, Field: func(c ecs.ECSCluster) string { return c.Name }},
@@ -71,7 +76,8 @@ func NewClusterListView(client ECSClient, router plugin.Router, region, profile 
 	return &ClusterListView{
 		client:   client,
 		router:   router,
-		table:    ui.NewTableView(cols, nil, func(c ecs.ECSCluster) string { return c.ARN }),
+		cache:    cache.NewTyped(cacheDB, "ecs", region, profile, clusterARN, clusterName, 300),
+		table:    ui.NewTableView(cols, nil, clusterARN),
 		loading:  true,
 		skeleton: ui.NewSkeleton(60, 5),
 		region:   region,
@@ -90,6 +96,10 @@ func (v *ClusterListView) KeyHints() []plugin.KeyHint {
 }
 
 func (v *ClusterListView) Init() tea.Cmd {
+	if items, ok := v.cache.Load(context.Background()); ok {
+		v.table.SetItems(items)
+		v.loading = false
+	}
 	return v.fetchClusters()
 }
 
@@ -106,11 +116,7 @@ func (v *ClusterListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case clustersLoadedMsg:
 		v.loading = false
-		if msg.err != nil {
-			v.err = msg.err
-			return v, nil
-		}
-		v.table.SetItems(msg.clusters)
+		v.err = cache.ApplyResult(context.Background(), &v.table, v.cache, msg.clusters, msg.err)
 		return v, nil
 
 	case tea.KeyPressMsg:

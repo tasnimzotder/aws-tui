@@ -42,3 +42,10 @@ func NewK8sClient(endpoint, caData string, tokenProvider *TokenProvider) (*K8sCl
 		Config:    config,
 	}, nil
 }
+
+// PodInformer returns a watch-synced pod cache for the given namespace (use ""
+// for all namespaces), so pod listing scales to large clusters without
+// repeated LIST calls.
+func (c *K8sClient) PodInformer(namespace string) *PodInformer {
+	return NewPodInformer(c.Clientset, namespace)
+}

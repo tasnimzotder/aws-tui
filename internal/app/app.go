@@ -55,6 +55,7 @@ type App struct {
 	autoRefresh   bool
 	refreshCountdown int // seconds until next refresh
 	refreshInterval  int // seconds between refreshes
+	activePluginID   string // plugin whose view is on screen, for PollConfig
 }
 
 // New creates an App with all sub-components wired together.
@@ -128,8 +129,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.width = msg.Width
 		a.height = msg.Height
 		a.router.SetSize(msg.Width, msg.Height)
-		// Forward to current view.
-		_, cmd := a.router.Current().Update(msg)
+		// Forward content-area size (full height minus the app frame) so views
+		// size their tables without clipping the breadcrumb or status bar.
+		_, cmd := a.router.Current().Update(tea.WindowSizeMsg{
+			Width:  msg.Width,
+			Height: contentHeight(msg.Height),
+		})
 		return a, cmd
 
 	case tickMsg:
@@ -139,10 +144,13 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return tickMsg(t)
 		}))
 
-		if a.autoRefresh {
+		// Only count down toward a refresh when looking at a service view and
+		// no overlay is capturing input — don't refetch under the dashboard or
+		// while the palette/picker/help is open.
+		if a.autoRefresh && !a.overlayActive() && a.router.Depth() > 1 {
 			a.refreshCountdown--
 			if a.refreshCountdown <= 0 {
-				a.refreshCountdown = a.refreshInterval
+				a.refreshCountdown = resolvePollSeconds(a.registry, a.activePluginID, a.refreshInterval)
 				cmds = append(cmds, func() tea.Msg { return refreshMsg{} })
 			}
 			a.statusBar.SetNextRefresh(time.Duration(a.refreshCountdown) * time.Second)
@@ -154,6 +162,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, a.router.Current().Init()
 
 	case paletteNavigateMsg:
+		a.activePluginID = msg.pluginID
+		a.refreshCountdown = resolvePollSeconds(a.registry, a.activePluginID, a.refreshInterval)
 		a.router.Navigate(msg.pluginID)
 		return a, a.router.Current().Init()
 
@@ -190,6 +200,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Forward unknown messages to current view.
 	_, cmd := a.router.Current().Update(msg)
 	return a, cmd
+}
+
+// overlayActive reports whether a modal overlay is currently capturing input.
+func (a *App) overlayActive() bool {
+	return a.palette.Active() || a.regionPicker != nil || a.profilePicker != nil || a.helpOverlay.Visible()
 }
 
 func (a *App) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {

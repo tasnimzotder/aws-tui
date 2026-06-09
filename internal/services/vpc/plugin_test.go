@@ -68,7 +68,7 @@ func (m *mockVPCClient) GetVPCTags(_ context.Context, _ string) (map[string]stri
 }
 
 func TestPluginIdentity(t *testing.T) {
-	p := NewPlugin(&mockVPCClient{})
+	p := NewPlugin(&mockVPCClient{}, "", "", nil)
 	assert.Equal(t, "vpc", p.ID())
 	assert.Equal(t, "VPC", p.Name())
 }
@@ -81,7 +81,7 @@ func TestSummary(t *testing.T) {
 			{VPCID: "vpc-333", State: "pending"},
 		},
 	}
-	p := NewPlugin(client)
+	p := NewPlugin(client, "", "", nil)
 
 	summary, err := p.Summary(context.Background())
 	require.NoError(t, err)
@@ -93,7 +93,7 @@ func TestSummary(t *testing.T) {
 
 func TestSummaryEmpty(t *testing.T) {
 	client := &mockVPCClient{vpcs: nil}
-	p := NewPlugin(client)
+	p := NewPlugin(client, "", "", nil)
 
 	summary, err := p.Summary(context.Background())
 	require.NoError(t, err)
@@ -101,7 +101,7 @@ func TestSummaryEmpty(t *testing.T) {
 }
 
 func TestCommands(t *testing.T) {
-	p := NewPlugin(&mockVPCClient{})
+	p := NewPlugin(&mockVPCClient{}, "", "", nil)
 	cmds := p.Commands()
 	require.Len(t, cmds, 1)
 	assert.Equal(t, "VPC", cmds[0].Title)
@@ -111,7 +111,7 @@ func TestCommands(t *testing.T) {
 }
 
 func TestPollConfig(t *testing.T) {
-	p := NewPlugin(&mockVPCClient{})
+	p := NewPlugin(&mockVPCClient{}, "", "", nil)
 	cfg := p.PollConfig()
 	assert.Equal(t, 5*time.Minute, cfg.IdleInterval)
 	assert.Equal(t, time.Duration(0), cfg.ActiveInterval)

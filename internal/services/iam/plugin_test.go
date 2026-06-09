@@ -17,17 +17,24 @@ type mockClient struct {
 	roles    []awsiam.IAMRole
 	policies []awsiam.IAMPolicy
 	err      error
+
+	usersCalls    int
+	rolesCalls    int
+	policiesCalls int
 }
 
 func (m *mockClient) ListUsers(ctx context.Context) ([]awsiam.IAMUser, error) {
+	m.usersCalls++
 	return m.users, m.err
 }
 
 func (m *mockClient) ListRoles(ctx context.Context) ([]awsiam.IAMRole, error) {
+	m.rolesCalls++
 	return m.roles, m.err
 }
 
 func (m *mockClient) ListPolicies(ctx context.Context) ([]awsiam.IAMPolicy, error) {
+	m.policiesCalls++
 	return m.policies, m.err
 }
 
@@ -60,7 +67,7 @@ func (m *mockClient) ListInlineRolePolicies(ctx context.Context, roleName string
 }
 
 func TestPlugin_Metadata(t *testing.T) {
-	p := NewPlugin(&mockClient{})
+	p := NewPlugin(&mockClient{}, "", "", nil)
 
 	assert.Equal(t, "iam", p.ID())
 	assert.Equal(t, "IAM", p.Name())
@@ -98,7 +105,7 @@ func TestPlugin_Summary(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p := NewPlugin(&mockClient{users: tt.users, err: tt.err})
+			p := NewPlugin(&mockClient{users: tt.users, err: tt.err}, "", "", nil)
 			summary, err := p.Summary(context.Background())
 
 			if tt.wantErr {
@@ -113,7 +120,7 @@ func TestPlugin_Summary(t *testing.T) {
 }
 
 func TestPlugin_Commands(t *testing.T) {
-	p := NewPlugin(&mockClient{})
+	p := NewPlugin(&mockClient{}, "", "", nil)
 	cmds := p.Commands()
 
 	require.Len(t, cmds, 1)
@@ -125,7 +132,7 @@ func TestPlugin_Commands(t *testing.T) {
 }
 
 func TestPlugin_PollConfig(t *testing.T) {
-	p := NewPlugin(&mockClient{})
+	p := NewPlugin(&mockClient{}, "", "", nil)
 	cfg := p.PollConfig()
 
 	assert.Equal(t, 10*time.Minute, cfg.IdleInterval)

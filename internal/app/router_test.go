@@ -195,11 +195,82 @@ func TestRouter(t *testing.T) {
 	}
 }
 
+// closableView implements plugin.View and plugin.Closer, counting Close calls.
+type closableView struct {
+	title  string
+	closed int
+}
+
+func (c *closableView) Init() tea.Cmd                     { return nil }
+func (c *closableView) Update(tea.Msg) (tea.Model, tea.Cmd) { return c, nil }
+func (c *closableView) View() tea.View                    { return tea.NewView("") }
+func (c *closableView) Title() string                     { return c.title }
+func (c *closableView) KeyHints() []plugin.KeyHint        { return nil }
+func (c *closableView) Close()                            { c.closed++ }
+
+func TestRouterClosesPoppedView(t *testing.T) {
+	r := NewRouter(newFakeView("root"))
+	cv := &closableView{title: "detail"}
+	r.Push(cv)
+	r.Pop()
+	assert.Equal(t, 1, cv.closed, "popping a Closer view should close it")
+}
+
+func TestRouterHomeClosesAllPopped(t *testing.T) {
+	r := NewRouter(newFakeView("root"))
+	a := &closableView{title: "a"}
+	b := &closableView{title: "b"}
+	r.Push(a)
+	r.Push(b)
+	r.Home()
+	assert.Equal(t, 1, a.closed)
+	assert.Equal(t, 1, b.closed)
+}
+
+// sizeRecordingView records the last WindowSizeMsg height it received.
+type sizeRecordingView struct {
+	gotHeight int
+	gotWidth  int
+}
+
+func (s *sizeRecordingView) Init() tea.Cmd { return nil }
+func (s *sizeRecordingView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if ws, ok := msg.(tea.WindowSizeMsg); ok {
+		s.gotWidth = ws.Width
+		s.gotHeight = ws.Height
+	}
+	return s, nil
+}
+func (s *sizeRecordingView) View() tea.View             { return tea.NewView("") }
+func (s *sizeRecordingView) Title() string              { return "rec" }
+func (s *sizeRecordingView) KeyHints() []plugin.KeyHint { return nil }
+
+func TestContentHeight(t *testing.T) {
+	// Reserves the app frame (breadcrumb + status) so views never overflow.
+	assert.Equal(t, 50-chromeRows, contentHeight(50))
+	// Tiny terminals clamp to at least one content line.
+	assert.GreaterOrEqual(t, contentHeight(1), 1)
+	assert.GreaterOrEqual(t, contentHeight(0), 1)
+}
+
+func TestPushForwardsContentHeight(t *testing.T) {
+	root := newFakeView("root")
+	r := NewRouter(root)
+	r.SetSize(80, 50)
+
+	rec := &sizeRecordingView{}
+	r.Push(rec)
+
+	assert.Equal(t, 80, rec.gotWidth)
+	assert.Equal(t, contentHeight(50), rec.gotHeight)
+}
+
 // fakePlugin implements plugin.ServicePlugin for Navigate/NavigateDetail tests.
 type fakePlugin struct {
 	id          string
 	listTitle   string
 	detailTitle string
+	poll        plugin.PollConfig
 }
 
 func (f *fakePlugin) ID() string   { return f.id }
@@ -215,4 +286,4 @@ func (f *fakePlugin) DetailView(router plugin.Router, id string) plugin.View {
 	return newFakeView(f.detailTitle)
 }
 func (f *fakePlugin) Commands() []plugin.Command   { return nil }
-func (f *fakePlugin) PollConfig() plugin.PollConfig { return plugin.PollConfig{} }
+func (f *fakePlugin) PollConfig() plugin.PollConfig { return f.poll }

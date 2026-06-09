@@ -7,9 +7,14 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	awsecr "tasnim.dev/aws-tui/internal/aws/ecr"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 	"tasnim.dev/aws-tui/internal/ui"
 )
+
+const cacheTTL = 300
+
+func repoID(r awsecr.ECRRepo) string { return r.Name }
 
 // reposMsg carries the result of fetching repositories.
 type reposMsg struct {
@@ -21,20 +26,20 @@ type reposMsg struct {
 type ListView struct {
 	client  ECRClient
 	router  plugin.Router
+	cache   *cache.Typed[awsecr.ECRRepo]
 	table   ui.TableView[awsecr.ECRRepo]
 	loading bool
 	err     error
 }
 
-// NewListView creates a new ECR ListView.
-func NewListView(client ECRClient, router plugin.Router) *ListView {
+// NewListView creates a new ECR ListView. cacheDB may be nil.
+func NewListView(client ECRClient, router plugin.Router, region, profile string, cacheDB *cache.DB) *ListView {
 	cols := repoColumns()
-	tv := ui.NewTableView(cols, nil, func(r awsecr.ECRRepo) string {
-		return r.Name
-	})
+	tv := ui.NewTableView(cols, nil, repoID)
 	return &ListView{
 		client:  client,
 		router:  router,
+		cache:   cache.NewTyped(cacheDB, "ecr", region, profile, repoID, repoID, cacheTTL),
 		table:   tv,
 		loading: true,
 	}
@@ -65,6 +70,10 @@ func (lv *ListView) fetchRepos() tea.Cmd {
 }
 
 func (lv *ListView) Init() tea.Cmd {
+	if items, ok := lv.cache.Load(context.Background()); ok {
+		lv.table.SetItems(items)
+		lv.loading = false
+	}
 	return lv.fetchRepos()
 }
 
@@ -72,11 +81,7 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case reposMsg:
 		lv.loading = false
-		if msg.err != nil {
-			lv.err = msg.err
-			return lv, nil
-		}
-		lv.table.SetItems(msg.repos)
+		lv.err = cache.ApplyResult(context.Background(), &lv.table, lv.cache, msg.repos, msg.err)
 		return lv, nil
 
 	case tea.KeyPressMsg:

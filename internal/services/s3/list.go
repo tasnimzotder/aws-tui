@@ -6,35 +6,43 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	awss3 "tasnim.dev/aws-tui/internal/aws/s3"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 	"tasnim.dev/aws-tui/internal/ui"
 )
 
-// bucketsMsg carries the result of fetching buckets.
+// bucketsMsg carries the result of fetching buckets (without regions).
 type bucketsMsg struct {
 	buckets []awss3.S3Bucket
 	err     error
+}
+
+// bucketsResolvedMsg carries buckets with their regions filled in.
+type bucketsResolvedMsg struct {
+	buckets []awss3.S3Bucket
 }
 
 // ListView displays S3 buckets in a table.
 type ListView struct {
 	client  S3Client
 	router  plugin.Router
+	cache   *cache.Typed[awss3.S3Bucket]
 	table   ui.TableView[awss3.S3Bucket]
 	buckets []awss3.S3Bucket
 	loading bool
 	err     error
 }
 
-// NewListView creates a new S3 bucket ListView.
-func NewListView(client S3Client, router plugin.Router) *ListView {
+func bucketName(b awss3.S3Bucket) string { return b.Name }
+
+// NewListView creates a new S3 bucket ListView. cacheDB may be nil.
+func NewListView(client S3Client, router plugin.Router, region, profile string, cacheDB *cache.DB) *ListView {
 	cols := bucketColumns()
-	tv := ui.NewTableView(cols, nil, func(b awss3.S3Bucket) string {
-		return b.Name
-	})
+	tv := ui.NewTableView(cols, nil, bucketName)
 	return &ListView{
 		client:  client,
 		router:  router,
+		cache:   cache.NewTyped(cacheDB, "s3", region, profile, bucketName, bucketName, 300),
 		table:   tv,
 		loading: true,
 	}
@@ -61,7 +69,25 @@ func (lv *ListView) fetchBuckets() tea.Cmd {
 	}
 }
 
+// resolveRegions resolves the regions for the given buckets in the background.
+// On error it silently keeps the region-less list rather than failing the view.
+func (lv *ListView) resolveRegions(buckets []awss3.S3Bucket) tea.Cmd {
+	client := lv.client
+	return func() tea.Msg {
+		resolved, err := client.ResolveBucketRegions(context.TODO(), buckets)
+		if err != nil {
+			return nil
+		}
+		return bucketsResolvedMsg{buckets: resolved}
+	}
+}
+
 func (lv *ListView) Init() tea.Cmd {
+	if items, ok := lv.cache.Load(context.TODO()); ok {
+		lv.buckets = items
+		lv.table.SetItems(items)
+		lv.loading = false
+	}
 	return lv.fetchBuckets()
 }
 
@@ -70,11 +96,21 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case bucketsMsg:
 		lv.loading = false
 		if msg.err != nil {
-			lv.err = msg.err
+			// Keep showing stale cached buckets on a revalidation failure.
+			if lv.table.FilteredCount() == 0 {
+				lv.err = msg.err
+			}
 			return lv, nil
 		}
+		// Paint immediately, then resolve regions in the background.
 		lv.buckets = msg.buckets
 		lv.table.SetItems(msg.buckets)
+		return lv, lv.resolveRegions(msg.buckets)
+
+	case bucketsResolvedMsg:
+		lv.buckets = msg.buckets
+		lv.table.SetItems(msg.buckets)
+		lv.cache.Save(context.TODO(), msg.buckets)
 		return lv, nil
 
 	case tea.KeyPressMsg:

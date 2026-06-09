@@ -7,9 +7,15 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	awsvpc "tasnim.dev/aws-tui/internal/aws/vpc"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 	"tasnim.dev/aws-tui/internal/ui"
 )
+
+const cacheTTL = 300
+
+func vpcID(v awsvpc.VPCInfo) string   { return v.VPCID }
+func vpcName(v awsvpc.VPCInfo) string { return v.Name }
 
 // vpcsMsg carries the result of fetching VPCs.
 type vpcsMsg struct {
@@ -21,20 +27,20 @@ type vpcsMsg struct {
 type ListView struct {
 	client  VPCClient
 	router  plugin.Router
+	cache   *cache.Typed[awsvpc.VPCInfo]
 	table   ui.TableView[awsvpc.VPCInfo]
 	loading bool
 	err     error
 }
 
-// NewListView creates a new VPC ListView.
-func NewListView(client VPCClient, router plugin.Router) *ListView {
+// NewListView creates a new VPC ListView. cacheDB may be nil.
+func NewListView(client VPCClient, router plugin.Router, region, profile string, cacheDB *cache.DB) *ListView {
 	cols := vpcColumns()
-	tv := ui.NewTableView(cols, nil, func(v awsvpc.VPCInfo) string {
-		return v.VPCID
-	})
+	tv := ui.NewTableView(cols, nil, vpcID)
 	return &ListView{
 		client:  client,
 		router:  router,
+		cache:   cache.NewTyped(cacheDB, "vpc", region, profile, vpcID, vpcName, cacheTTL),
 		table:   tv,
 		loading: true,
 	}
@@ -64,6 +70,10 @@ func (lv *ListView) fetchVPCs() tea.Cmd {
 }
 
 func (lv *ListView) Init() tea.Cmd {
+	if items, ok := lv.cache.Load(context.TODO()); ok {
+		lv.table.SetItems(items)
+		lv.loading = false
+	}
 	return lv.fetchVPCs()
 }
 
@@ -71,11 +81,7 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case vpcsMsg:
 		lv.loading = false
-		if msg.err != nil {
-			lv.err = msg.err
-			return lv, nil
-		}
-		lv.table.SetItems(msg.vpcs)
+		lv.err = cache.ApplyResult(context.TODO(), &lv.table, lv.cache, msg.vpcs, msg.err)
 		return lv, nil
 
 	case tea.KeyPressMsg:

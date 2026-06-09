@@ -2,41 +2,52 @@ package ec2
 
 import (
 	"context"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 
 	awsec2 "tasnim.dev/aws-tui/internal/aws/ec2"
+	"tasnim.dev/aws-tui/internal/cache"
 	"tasnim.dev/aws-tui/internal/plugin"
 	"tasnim.dev/aws-tui/internal/ui"
 )
 
-// instancesMsg carries the result of fetching instances.
-type instancesMsg struct {
+// cacheTTL is how long cached EC2 instances are considered fresh.
+const cacheTTL = 300
+
+func instanceID(i awsec2.EC2Instance) string   { return i.InstanceID }
+func instanceName(i awsec2.EC2Instance) string { return i.Name }
+
+// instancesPageMsg carries one page of instances plus the token for the next.
+type instancesPageMsg struct {
 	instances []awsec2.EC2Instance
+	next      *string
 	err       error
 }
 
 // ListView displays EC2 instances in a table.
 type ListView struct {
-	client  EC2Client
-	router  plugin.Router
-	table   ui.TableView[awsec2.EC2Instance]
-	loading bool
-	err     error
-	region  string
-	profile string
+	client      EC2Client
+	router      plugin.Router
+	cache       *cache.Typed[awsec2.EC2Instance]
+	table       ui.TableView[awsec2.EC2Instance]
+	instances   []awsec2.EC2Instance // accumulated across streamed pages
+	loadedPages int
+	loading     bool
+	err         error
+	region      string
+	profile     string
 }
 
-// NewListView creates a new EC2 ListView.
-func NewListView(client EC2Client, router plugin.Router, region, profile string) *ListView {
+// NewListView creates a new EC2 ListView. cacheDB may be nil to disable caching.
+func NewListView(client EC2Client, router plugin.Router, region, profile string, cacheDB *cache.DB) *ListView {
 	cols := ec2Columns()
-	tv := ui.NewTableView(cols, nil, func(i awsec2.EC2Instance) string {
-		return i.InstanceID
-	})
+	tv := ui.NewTableView(cols, nil, instanceID)
 	return &ListView{
 		client:  client,
 		router:  router,
+		cache:   cache.NewTyped(cacheDB, "ec2", region, profile, instanceID, instanceName, cacheTTL),
 		table:   tv,
 		loading: true,
 		region:  region,
@@ -78,27 +89,70 @@ func stateDot(state string) string {
 	}
 }
 
-func (lv *ListView) fetchInstances() tea.Cmd {
+// fetchPage loads a single page of instances; passing a nil token fetches the
+// first page.
+func (lv *ListView) fetchPage(token *string) tea.Cmd {
 	client := lv.client
 	return func() tea.Msg {
-		instances, _, err := client.ListInstances(context.TODO())
-		return instancesMsg{instances: instances, err: err}
+		instances, _, next, err := client.ListInstancesPage(context.TODO(), token)
+		return instancesPageMsg{instances: instances, next: next, err: err}
 	}
 }
 
 func (lv *ListView) Init() tea.Cmd {
-	return lv.fetchInstances()
+	lv.instances = nil
+	lv.err = nil
+	lv.loadedPages = 0
+	lv.loading = true
+	// Paint cached instances instantly, then revalidate from the API.
+	lv.loadFromCache()
+	return lv.fetchPage(nil)
+}
+
+// loadFromCache populates the table from cached instances if any are present,
+// clearing the loading state so stale data shows while revalidation runs.
+func (lv *ListView) loadFromCache() {
+	items, ok := lv.cache.Load(context.TODO())
+	if !ok {
+		return
+	}
+	lv.instances = items
+	lv.table.SetItems(items)
+	lv.loading = false
+}
+
+// saveToCache writes the currently loaded instances to the cache.
+func (lv *ListView) saveToCache() {
+	lv.cache.Save(context.TODO(), lv.instances)
 }
 
 func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
-	case instancesMsg:
+	case instancesPageMsg:
 		lv.loading = false
 		if msg.err != nil {
-			lv.err = msg.err
+			// Keep showing stale cached data on a revalidation failure; only
+			// surface the error when there is nothing to display.
+			if len(lv.instances) == 0 {
+				lv.err = msg.err
+			}
 			return lv, nil
 		}
-		lv.table.SetItems(msg.instances)
+		// The first fresh page replaces any cached data; later pages append.
+		if lv.loadedPages == 0 {
+			lv.instances = msg.instances
+		} else {
+			lv.instances = append(lv.instances, msg.instances...)
+		}
+		lv.loadedPages++
+		// SetItems takes ownership; hand it an independent slice since we keep
+		// appending to lv.instances on later pages.
+		lv.table.SetItems(slices.Clone(lv.instances))
+		if msg.next != nil {
+			return lv, lv.fetchPage(msg.next)
+		}
+		// Last page: persist the full result set.
+		lv.saveToCache()
 		return lv, nil
 
 	case tea.KeyPressMsg:
@@ -118,8 +172,7 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			lv.router.Pop()
 			return lv, nil
 		case "r":
-			lv.loading = true
-			return lv, lv.fetchInstances()
+			return lv, lv.Init()
 		}
 	}
 
