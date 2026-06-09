@@ -96,7 +96,10 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case bucketsMsg:
 		lv.loading = false
 		if msg.err != nil {
-			lv.err = msg.err
+			// Keep showing stale cached buckets on a revalidation failure.
+			if lv.table.FilteredCount() == 0 {
+				lv.err = msg.err
+			}
 			return lv, nil
 		}
 		// Paint immediately, then resolve regions in the background.

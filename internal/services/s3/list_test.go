@@ -13,6 +13,31 @@ import (
 	"tasnim.dev/aws-tui/internal/cache"
 )
 
+// A failed revalidation must keep showing cached buckets, not blank to an error.
+func TestListView_KeepsCachedDataOnError(t *testing.T) {
+	db, err := cache.NewTestDB()
+	require.NoError(t, err)
+	defer db.Close()
+	ctx := context.Background()
+
+	seed, err := cache.Encode([]awss3.S3Bucket{{Name: "cached-bucket", Region: "eu-west-1"}},
+		func(b awss3.S3Bucket) string { return b.Name },
+		func(b awss3.S3Bucket) string { return b.Name })
+	require.NoError(t, err)
+	require.NoError(t, db.ReplaceResources(ctx, "s3", "r", "p", seed, 300))
+
+	mock := &mockClient{err: assert.AnError} // ListBuckets fails
+	lv := NewListView(mock, nil, "r", "p", db)
+
+	cmd := lv.Init() // paints cached
+	var m tea.Model = lv
+	m, _ = m.Update(cmd()) // bucketsMsg carrying the error
+
+	view := m.(*ListView).View().Content
+	assert.Contains(t, view, "cached-bucket", "stale data preserved on refresh error")
+	assert.NotContains(t, view, "Error")
+}
+
 func TestListView_RendersCachedThenRevalidates(t *testing.T) {
 	db, err := cache.NewTestDB()
 	require.NoError(t, err)

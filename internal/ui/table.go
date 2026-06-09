@@ -59,7 +59,9 @@ func (tv *TableView[T]) rebuildBlobs() {
 	parts := make([]string, len(tv.columns))
 	for i, item := range tv.allItems {
 		for c, col := range tv.columns {
-			parts[c] = strings.ToLower(col.Field(item))
+			// Strip ANSI so a query can't match escape-sequence bytes from a
+			// styled cell (e.g. the digits in "\x1b[38;5;42m").
+			parts[c] = strings.ToLower(ansi.Strip(col.Field(item)))
 		}
 		tv.allBlobs[i] = strings.Join(parts, "\n")
 	}

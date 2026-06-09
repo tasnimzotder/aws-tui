@@ -2,6 +2,7 @@ package ec2
 
 import (
 	"context"
+	"slices"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -144,7 +145,9 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			lv.instances = append(lv.instances, msg.instances...)
 		}
 		lv.loadedPages++
-		lv.table.SetItems(lv.instances)
+		// SetItems takes ownership; hand it an independent slice since we keep
+		// appending to lv.instances on later pages.
+		lv.table.SetItems(slices.Clone(lv.instances))
 		if msg.next != nil {
 			return lv, lv.fetchPage(msg.next)
 		}

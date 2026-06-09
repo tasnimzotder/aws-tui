@@ -183,31 +183,45 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case usersMsg:
 		lv.loading[tabUsers] = false
 		lv.loaded[tabUsers] = true
-		lv.errs[tabUsers] = msg.err
-		if msg.err == nil {
-			lv.users.SetItems(msg.users)
-			lv.usersCache.Save(context.TODO(), msg.users)
+		if msg.err != nil {
+			// Keep cached rows on a revalidation failure; only surface the
+			// error when the tab has nothing to show.
+			if lv.users.FilteredCount() == 0 {
+				lv.errs[tabUsers] = msg.err
+			}
+			return lv, nil
 		}
+		lv.errs[tabUsers] = nil
+		lv.users.SetItems(msg.users)
+		lv.usersCache.Save(context.TODO(), msg.users)
 		return lv, nil
 
 	case rolesMsg:
 		lv.loading[tabRoles] = false
 		lv.loaded[tabRoles] = true
-		lv.errs[tabRoles] = msg.err
-		if msg.err == nil {
-			lv.roles.SetItems(msg.roles)
-			lv.rolesCache.Save(context.TODO(), msg.roles)
+		if msg.err != nil {
+			if lv.roles.FilteredCount() == 0 {
+				lv.errs[tabRoles] = msg.err
+			}
+			return lv, nil
 		}
+		lv.errs[tabRoles] = nil
+		lv.roles.SetItems(msg.roles)
+		lv.rolesCache.Save(context.TODO(), msg.roles)
 		return lv, nil
 
 	case policiesMsg:
 		lv.loading[tabPolicies] = false
 		lv.loaded[tabPolicies] = true
-		lv.errs[tabPolicies] = msg.err
-		if msg.err == nil {
-			lv.policies.SetItems(msg.policies)
-			lv.policiesCache.Save(context.TODO(), msg.policies)
+		if msg.err != nil {
+			if lv.policies.FilteredCount() == 0 {
+				lv.errs[tabPolicies] = msg.err
+			}
+			return lv, nil
 		}
+		lv.errs[tabPolicies] = nil
+		lv.policies.SetItems(msg.policies)
+		lv.policiesCache.Save(context.TODO(), msg.policies)
 		return lv, nil
 
 	case tea.KeyPressMsg:

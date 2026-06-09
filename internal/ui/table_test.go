@@ -192,6 +192,24 @@ func TestTableView(t *testing.T) {
 			},
 		},
 		{
+			name: "filter ignores ANSI escape codes in styled columns",
+			fn: func(t *testing.T) {
+				styled := lipgloss.NewStyle().Foreground(lipgloss.Color("42")).Render("X")
+				cols := []Column[testItem]{
+					{Title: "Dot", Width: 3, Field: func(testItem) string { return styled }},
+					{Title: "Name", Width: 20, Field: func(it testItem) string { return it.name }},
+				}
+				tv := NewTableView(cols, testItems(), testIDFunc)
+				tv, _ = tv.Update(keyPress('/'))
+				// "38" appears in the SGR sequence (\x1b[38;5;42m) but in no
+				// real cell value, so nothing should match.
+				for _, ch := range "38" {
+					tv, _ = tv.Update(keyPress(ch))
+				}
+				assert.Equal(t, 0, tv.FilteredCount())
+			},
+		},
+		{
 			name: "filter matches per-column, not across column boundaries",
 			fn: func(t *testing.T) {
 				tv := newTestTable()

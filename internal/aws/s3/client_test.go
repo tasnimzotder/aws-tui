@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -19,7 +20,7 @@ type mockS3API struct {
 	listObjectsV2Func    func(ctx context.Context, params *awss3.ListObjectsV2Input, optFns ...func(*awss3.Options)) (*awss3.ListObjectsV2Output, error)
 	getObjectFunc         func(ctx context.Context, params *awss3.GetObjectInput, optFns ...func(*awss3.Options)) (*awss3.GetObjectOutput, error)
 
-	getBucketLocationCalls int
+	getBucketLocationCalls atomic.Int64 // concurrently incremented by ResolveBucketRegions
 }
 
 func (m *mockS3API) ListBuckets(ctx context.Context, params *awss3.ListBucketsInput, optFns ...func(*awss3.Options)) (*awss3.ListBucketsOutput, error) {
@@ -27,7 +28,7 @@ func (m *mockS3API) ListBuckets(ctx context.Context, params *awss3.ListBucketsIn
 }
 
 func (m *mockS3API) GetBucketLocation(ctx context.Context, params *awss3.GetBucketLocationInput, optFns ...func(*awss3.Options)) (*awss3.GetBucketLocationOutput, error) {
-	m.getBucketLocationCalls++
+	m.getBucketLocationCalls.Add(1)
 	return m.getBucketLocationFunc(ctx, params, optFns...)
 }
 
@@ -64,8 +65,8 @@ func TestListBuckets(t *testing.T) {
 		}
 		// No per-bucket location lookups on the hot path — that would block the
 		// first paint behind N round trips on large accounts.
-		if mock.getBucketLocationCalls != 0 {
-			t.Errorf("GetBucketLocation calls = %d, want 0", mock.getBucketLocationCalls)
+		if mock.getBucketLocationCalls.Load() != 0 {
+			t.Errorf("GetBucketLocation calls = %d, want 0", mock.getBucketLocationCalls.Load())
 		}
 		if buckets[0].Region != "" {
 			t.Errorf("Region = %q, want empty (resolved lazily)", buckets[0].Region)

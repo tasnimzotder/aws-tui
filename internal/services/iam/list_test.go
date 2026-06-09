@@ -49,6 +49,31 @@ func TestListView_CachesPerTab(t *testing.T) {
 
 func key(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: r} }
 
+// A failed revalidation of a tab must keep its cached rows, not show an error.
+func TestListView_TabKeepsCachedDataOnError(t *testing.T) {
+	db, err := cache.NewTestDB()
+	require.NoError(t, err)
+	defer db.Close()
+	ctx := context.Background()
+
+	seed, err := cache.Encode([]awsiam.IAMPolicy{{Name: "cached-pol", ARN: "arn:cached"}},
+		func(p awsiam.IAMPolicy) string { return p.ARN },
+		func(p awsiam.IAMPolicy) string { return p.Name })
+	require.NoError(t, err)
+	require.NoError(t, db.ReplaceResources(ctx, "iam:policies", "r", "p", seed, 300))
+
+	mock := &mockClient{err: assert.AnError} // every list call fails
+	lv := NewListView(mock, nil, "r", "p", db)
+
+	m := runAll(tea.Model(lv), lv.Init()) // Users tab (no cache) errors
+	m, cmd := m.Update(key('3'))          // switch to Policies (cache hit)
+	m = runAll(m, cmd)                    // Policies revalidation fails
+
+	view := m.(*ListView).View().Content
+	assert.Contains(t, view, "cached-pol", "stale policies preserved on error")
+	assert.NotContains(t, view, "Error")
+}
+
 // runAll executes a command and feeds the resulting messages back into the
 // model, recursing through batches, so async fetch→message→save flows complete.
 func runAll(m tea.Model, cmd tea.Cmd) tea.Model {
