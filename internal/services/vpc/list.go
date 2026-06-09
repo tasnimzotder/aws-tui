@@ -81,14 +81,7 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case vpcsMsg:
 		lv.loading = false
-		if msg.err != nil {
-			if lv.table.FilteredCount() == 0 {
-				lv.err = msg.err
-			}
-			return lv, nil
-		}
-		lv.table.SetItems(msg.vpcs)
-		lv.cache.Save(context.TODO(), msg.vpcs)
+		lv.err = cache.ApplyResult(context.TODO(), &lv.table, lv.cache, msg.vpcs, msg.err)
 		return lv, nil
 
 	case tea.KeyPressMsg:

@@ -92,6 +92,11 @@ func (tv TableView[T]) FilteredCount() int {
 	return len(tv.filtered)
 }
 
+// ItemCount returns the total number of items, ignoring any active filter.
+func (tv TableView[T]) ItemCount() int {
+	return len(tv.allItems)
+}
+
 // SelectedItem returns the item at the current cursor position.
 // Returns the zero value of T if there are no items.
 func (tv TableView[T]) SelectedItem() T {

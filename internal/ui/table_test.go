@@ -445,6 +445,19 @@ func TestTableViewWindowing(t *testing.T) {
 	}
 }
 
+func TestTableViewItemCount(t *testing.T) {
+	tv := newTestTable() // 3 items
+	assert.Equal(t, 3, tv.ItemCount())
+
+	// ItemCount is unfiltered: a filter that matches nothing still reports 3.
+	tv, _ = tv.Update(keyPress('/'))
+	for _, ch := range "zzz-nomatch" {
+		tv, _ = tv.Update(keyPress(ch))
+	}
+	assert.Equal(t, 0, tv.FilteredCount())
+	assert.Equal(t, 3, tv.ItemCount(), "ItemCount ignores the active filter")
+}
+
 func TestTableViewEmpty(t *testing.T) {
 	tv := NewTableView(testColumns(), []testItem{}, testIDFunc)
 	assert.Equal(t, 0, tv.Cursor())

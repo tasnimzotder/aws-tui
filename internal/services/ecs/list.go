@@ -116,14 +116,7 @@ func (v *ClusterListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case clustersLoadedMsg:
 		v.loading = false
-		if msg.err != nil {
-			if v.table.FilteredCount() == 0 {
-				v.err = msg.err
-			}
-			return v, nil
-		}
-		v.table.SetItems(msg.clusters)
-		v.cache.Save(context.Background(), msg.clusters)
+		v.err = cache.ApplyResult(context.Background(), &v.table, v.cache, msg.clusters, msg.err)
 		return v, nil
 
 	case tea.KeyPressMsg:

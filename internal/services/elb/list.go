@@ -106,14 +106,7 @@ func (lv *ListView) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case loadBalancersMsg:
 		lv.loading = false
-		if msg.err != nil {
-			if lv.table.FilteredCount() == 0 {
-				lv.err = msg.err
-			}
-			return lv, nil
-		}
-		lv.table.SetItems(msg.lbs)
-		lv.cache.Save(context.Background(), msg.lbs)
+		lv.err = cache.ApplyResult(context.Background(), &lv.table, lv.cache, msg.lbs, msg.err)
 		return lv, nil
 
 	case tea.KeyPressMsg:
